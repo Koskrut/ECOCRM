@@ -1,28 +1,12 @@
+/* eslint-disable @typescript-eslint/consistent-type-imports -- DTO class must be concrete for ValidationPipe metadata */
 // src/np/np-ttn.controller.ts
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
 import { Request } from "express";
 import { RequireModule } from "../modules/gating/require-module.decorator";
 import { ModuleIds } from "../modules/module-ids";
 import { NpTtnService } from "./np-ttn.service";
-import type { CreateNpTtnDto } from "./dto/create-np-ttn.dto";
-
-function restoreNpFinancialFieldsFromRaw(dto: CreateNpTtnDto, raw: Record<string, unknown>) {
-  const dtoRec = dto as Record<string, unknown>;
-  if (
-    (!dto.payerType || typeof dto.payerType !== "string" || !dto.payerType.trim()) &&
-    typeof raw?.payerType === "string" &&
-    raw.payerType.trim()
-  ) {
-    dtoRec.payerType = raw.payerType.trim();
-  }
-  if (
-    (!dto.paymentMethod || typeof dto.paymentMethod !== "string" || !dto.paymentMethod.trim()) &&
-    typeof raw?.paymentMethod === "string" &&
-    raw.paymentMethod.trim()
-  ) {
-    dtoRec.paymentMethod = raw.paymentMethod.trim();
-  }
-}
+import { CreateNpTtnDto } from "./dto/create-np-ttn.dto";
+import { restoreNpFinancialFieldsFromRaw } from "./np-ttn-dto-restore.util";
 
 @Controller("np")
 @RequireModule(ModuleIds.NovaPoshta)

@@ -1,5 +1,4 @@
 import { Module, forwardRef } from "@nestjs/common";
-import { NotificationsModule } from "../notifications/notifications.module";
 import { PrismaModule } from "../prisma/prisma.module";
 import { SettingsServiceModule } from "../settings/settings-service.module";
 import { SystemModule } from "../system/system.module";
@@ -33,7 +32,8 @@ import { PlanningProductParamsService } from "./planning-product-params.service"
   imports: [
     PrismaModule,
     SystemModule,
-    NotificationsModule,
+    // Notifications → Telegram → ProductionPlanning; eager import is undefined in that cycle.
+    forwardRef(() => require("../notifications/notifications.module").NotificationsModule),
     SettingsServiceModule,
     forwardRef(() => require("../integrations/office-tools/office-tools.module").OfficeToolsModule),
   ],
@@ -64,5 +64,6 @@ import { PlanningProductParamsService } from "./planning-product-params.service"
     KitBomListService,
     PlanningProductParamsService,
   ],
+  exports: [PackingListService],
 })
 export class ProductionPlanningModule {}

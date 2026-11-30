@@ -7,13 +7,14 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
-import { Prisma, UserRole } from "@prisma/client";
+import { Prisma, ProductKind, UserRole } from "@prisma/client";
 import type { AuthUser } from "../../auth/auth.types";
 import {
   getPhoneCandidatesForLookup,
   getPhoneNormalizedDigits,
 } from "../../common/phone.utils";
 import { OrdersTelegramDocumentsService } from "../../orders/orders-telegram-documents.service";
+import { PackingListService } from "../../production-planning/packing-list.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { SettingsService } from "../../settings/settings.service";
 import {
@@ -22,12 +23,15 @@ import {
   MENU_STAFF_CLIENT,
   MENU_STAFF_DOCS,
   MENU_STAFF_HOME,
+  MENU_STAFF_PACK,
   MENU_STAFF_SHOP,
   STAFF_FLOW_KEYBOARD,
   STAFF_MENU_BUTTONS,
   STAFF_MENU_KEYBOARD,
   TELEGRAM_STAFF_ASK_CLIENT,
   TELEGRAM_STAFF_ASK_ORDER,
+  TELEGRAM_STAFF_ASK_PACK,
+  TELEGRAM_STAFF_ASK_PACK_QTY,
   TELEGRAM_STAFF_SHOP_ON,
   TELEGRAM_STAFF_SHORT,
   TELEGRAM_STAFF_WELCOME,
@@ -43,6 +47,8 @@ import type { ParsedInbound, TelegramInlineButton } from "./telegram.types";
 
 const CONTACT_HIT_LIMIT = 8;
 const ORDER_HIT_LIMIT = 10;
+const PACK_KIT_HIT_LIMIT = 8;
+const PACK_QTY_PRESETS = [1, 5, 10, 20] as const;
 
 /**
  * Lightweight staff actions on the shared client bot.
@@ -60,6 +66,7 @@ export class TelegramManagerBotService {
     private readonly conversations: ConversationsService,
     private readonly inboxNotifier: TelegramInboxNotifierService,
     private readonly orderTelegramDocuments: OrdersTelegramDocumentsService,
+    private readonly packingLists: PackingListService,
     @Inject(forwardRef(() => TelegramService)) private readonly telegram: TelegramService,
   ) {}
 
@@ -77,9 +84,21 @@ export class TelegramManagerBotService {
     return t === MENU_STAFF_CLIENT || /^\/(?:client|find)(?:@\w+)?(?:\s|$)/i.test(t);
   }
 
+  isPackCommand(text: string | null | undefined): boolean {
+    const t = text?.trim() ?? "";
+    return (
+      t === MENU_STAFF_PACK ||
+      /^\/(?:pack|упаковка)(?:@\w+)?(?:\s|$)/i.test(t)
+    );
+  }
+
   isStaffMenuButton(text: string | null | undefined): boolean {
     const t = text?.trim() ?? "";
     return (STAFF_MENU_BUTTONS as readonly string[]).includes(t);
+  }
+
+  private isPrivateChat(parsed: ParsedInbound): boolean {
+    return parsed.chatType === "private" || (!parsed.chatType && !parsed.chatId.startsWith("-"));
   }
 
   /** Linked staff temporarily shopping as a client on this bot. */
@@ -101,8 +120,10 @@ export class TelegramManagerBotService {
     return (
       this.isDocsCommand(text) ||
       this.isClientCommand(text) ||
+      this.isPackCommand(text) ||
       text === MENU_STAFF_CLIENT ||
       text === MENU_STAFF_DOCS ||
+      text === MENU_STAFF_PACK ||
       text === MENU_STAFF_SHOP ||
       text === MENU_STAFF_HOME ||
       /^\/shop(?:@\w+)?$/i.test(text)
@@ -152,8 +173,10 @@ export class TelegramManagerBotService {
       if (
         this.isClientCommand(text) ||
         this.isDocsCommand(text) ||
+        this.isPackCommand(text) ||
         text === MENU_STAFF_DOCS ||
-        text === MENU_STAFF_CLIENT
+        text === MENU_STAFF_CLIENT ||
+        text === MENU_STAFF_PACK
       ) {
         await this.sessions.set(parsed.userId, "idle", { staffShopMode: false });
         // fall through to staff handlers below
@@ -182,6 +205,10 @@ export class TelegramManagerBotService {
     ) {
       await this.sessions.resetIdle(parsed.userId);
       await this.showStaffMenu(parsed.chatId, undefined, "full");
+      return true;
+    }
+
+    if (await this.handlePackingText(parsed, user, text)) {
       return true;
     }
 
@@ -233,6 +260,35 @@ export class TelegramManagerBotService {
       "short",
     );
     return true;
+  }
+
+  /**
+   * Staff-group packing only (no client/docs/shop). Returns true when handled.
+   * Call after mirroring the group message into CRM Inbox.
+   */
+  async tryHandleStaffPackingInGroup(parsed: ParsedInbound): Promise<boolean> {
+    if (parsed.isCallback) {
+      const data = parsed.text?.trim() ?? "";
+      if (!data.startsWith("mgr:pack")) return false;
+      return this.handleCallback(parsed);
+    }
+    if (parsed.isEdit) return false;
+    const text = parsed.text?.trim() ?? "";
+    if (!text) return false;
+
+    const user = await this.findStaffUser(parsed.userId);
+    if (!user) {
+      if (this.isPackCommand(text)) {
+        await this.telegram.sendMessageToChat(
+          parsed.chatId,
+          "Упаковка доступна лише співробітникам з прив'язаним Telegram (/link у CRM).",
+        );
+        return true;
+      }
+      return false;
+    }
+
+    return this.handlePackingText(parsed, user, text);
   }
 
   /** After /link — show the persistent staff reply keyboard. */
@@ -407,6 +463,10 @@ export class TelegramManagerBotService {
         await this.sendOrderDocument(parsed, orderId, kind, actor, dest);
         return true;
       }
+      if (action === "pack") {
+        await this.handlePackCallback(parsed, user, parts);
+        return true;
+      }
     } catch (err) {
       this.logger.warn(
         `mgr callback ${action}: ${err instanceof Error ? err.message : String(err)}`,
@@ -423,6 +483,381 @@ export class TelegramManagerBotService {
 
     await this.telegram.sendMessageToChat(parsed.chatId, "Невідома дія.");
     return true;
+  }
+
+  /**
+   * Packing wizard + one-shot `/pack SKU qty`. Returns true when the text belongs to packing.
+   */
+  private async handlePackingText(
+    parsed: ParsedInbound,
+    user: AuthUser,
+    text: string,
+  ): Promise<boolean> {
+    void user;
+    const session = await this.sessions.get(parsed.userId);
+    const oneShot = this.parsePackOneShot(text);
+    if (oneShot) {
+      await this.applyPackQty(parsed, oneShot.query, oneShot.qty);
+      return true;
+    }
+
+    if (this.isPackCommand(text) || text === MENU_STAFF_PACK) {
+      await this.startPackSearch(parsed);
+      return true;
+    }
+
+    if (session.state === "mgr_pack_search") {
+      if (this.isStaffMenuButton(text) && text !== MENU_STAFF_PACK) {
+        await this.replyPackNav(
+          parsed,
+          "Спочатку оберіть комплект або натисніть «Скасувати».",
+        );
+        return true;
+      }
+      await this.runPackKitSearch(parsed, text);
+      return true;
+    }
+
+    if (session.state === "mgr_pack_qty") {
+      if (this.isStaffMenuButton(text) && text !== MENU_STAFF_PACK) {
+        await this.replyPackNav(
+          parsed,
+          "Введіть кількість або оберіть кнопку / «Скасувати».",
+        );
+        return true;
+      }
+      const qty = Number.parseInt(text.replace(/\s+/g, ""), 10);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        await this.askPackQty(parsed, session.payload.mgrPackKitLabel ?? "комплект");
+        return true;
+      }
+      const kitId = session.payload.mgrPackKitId;
+      if (!kitId) {
+        await this.startPackSearch(parsed);
+        return true;
+      }
+      await this.commitPackQty(parsed, kitId, qty, session.payload.mgrPackKitLabel);
+      return true;
+    }
+
+    return false;
+  }
+
+  /** `/pack SKU 10` or `/упаковка name 5` — last token is qty when numeric. */
+  parsePackOneShot(text: string): { query: string; qty: number } | null {
+    const match = text.trim().match(/^\/(?:pack|упаковка)(?:@\w+)?\s+(.+)$/i);
+    if (!match) return null;
+    const rest = match[1]?.trim() ?? "";
+    if (!rest) return null;
+    const parts = rest.split(/\s+/);
+    if (parts.length < 2) return null;
+    const qtyRaw = parts[parts.length - 1]!;
+    const qty = Number.parseInt(qtyRaw, 10);
+    if (!Number.isFinite(qty) || qty <= 0) return null;
+    const query = parts.slice(0, -1).join(" ").trim();
+    if (!query) return null;
+    return { query, qty };
+  }
+
+  private async startPackSearch(parsed: ParsedInbound): Promise<void> {
+    await this.sessions.set(parsed.userId, "mgr_pack_search", {});
+    await this.replyPackNav(parsed, TELEGRAM_STAFF_ASK_PACK, {
+      inlineKeyboard: [
+        [
+          { text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" },
+        ],
+      ],
+    });
+  }
+
+  private async runPackKitSearch(parsed: ParsedInbound, query: string): Promise<void> {
+    const hits = await this.searchKits(query);
+    if (hits.length === 0) {
+      await this.replyPackNav(
+        parsed,
+        `Комплектів за «${query}» не знайдено. Спробуйте SKU або назву.`,
+        {
+          inlineKeyboard: [
+            [{ text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" }],
+          ],
+        },
+      );
+      return;
+    }
+
+    const mgrPackHits = hits.map((h) => ({
+      id: h.id,
+      label: h.label,
+      sku: h.sku,
+    }));
+    await this.sessions.set(parsed.userId, "mgr_pack_search", { mgrPackHits });
+
+    const rows: TelegramInlineButton[][] = mgrPackHits.map((h, index) => [
+      {
+        text: h.label.slice(0, 64),
+        callback_data: `mgr:pack:kit:${index}`,
+      },
+    ]);
+    rows.push([
+      { text: "⬅️ Назад", callback_data: "mgr:pack:back" },
+      { text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" },
+    ]);
+    await this.replyPackNav(
+      parsed,
+      `Знайдено ${hits.length}. Оберіть комплект або уточніть пошук:`,
+      { inlineKeyboard: rows },
+    );
+  }
+
+  private async askPackQty(parsed: ParsedInbound, kitLabel: string): Promise<void> {
+    const rows: TelegramInlineButton[][] = [
+      PACK_QTY_PRESETS.map((q) => ({
+        text: String(q),
+        callback_data: `mgr:pack:qty:${q}`,
+      })),
+      [
+        { text: "⬅️ Назад", callback_data: "mgr:pack:back" },
+        { text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" },
+      ],
+    ];
+    await this.replyPackNav(
+      parsed,
+      `${kitLabel}\n\n${TELEGRAM_STAFF_ASK_PACK_QTY}`,
+      { inlineKeyboard: rows },
+    );
+  }
+
+  private async handlePackCallback(
+    parsed: ParsedInbound,
+    user: AuthUser,
+    parts: string[],
+  ): Promise<void> {
+    void user;
+    const sub = parts[2];
+    if (sub === "cancel") {
+      await this.sessions.resetIdle(parsed.userId);
+      if (this.isPrivateChat(parsed)) {
+        await this.showStaffMenu(parsed.chatId, "Упаковку скасовано.", "short");
+      } else {
+        await this.telegram.sendMessageToChat(parsed.chatId, "Упаковку скасовано.");
+      }
+      return;
+    }
+    if (sub === "again" || sub === "start") {
+      await this.startPackSearch(parsed);
+      return;
+    }
+    if (sub === "back") {
+      const session = await this.sessions.get(parsed.userId);
+      if (session.state === "mgr_pack_qty") {
+        await this.sessions.set(parsed.userId, "mgr_pack_search", {
+          mgrPackHits: session.payload.mgrPackHits,
+        });
+        await this.replyPackNav(
+          parsed,
+          session.payload.mgrPackHits?.length
+            ? "Оберіть комплект або напишіть новий пошук:"
+            : TELEGRAM_STAFF_ASK_PACK,
+          {
+            inlineKeyboard: [
+              ...(session.payload.mgrPackHits ?? []).map((h, index) => [
+                {
+                  text: h.label.slice(0, 64),
+                  callback_data: `mgr:pack:kit:${index}`,
+                },
+              ]),
+              [
+                { text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" },
+              ],
+            ],
+          },
+        );
+        return;
+      }
+      await this.startPackSearch(parsed);
+      return;
+    }
+    if (sub === "kit") {
+      const index = Number(parts[3]);
+      const session = await this.sessions.get(parsed.userId);
+      const hit = session.payload.mgrPackHits?.[index];
+      if (!hit) {
+        await this.replyPackNav(
+          parsed,
+          "Список застарів. Напишіть SKU або назву комплекту знову.",
+          {
+            inlineKeyboard: [
+              [{ text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" }],
+            ],
+          },
+        );
+        await this.sessions.set(parsed.userId, "mgr_pack_search", {});
+        return;
+      }
+      const pendingQty = session.payload.mgrPackPendingQty;
+      if (pendingQty && pendingQty > 0) {
+        await this.commitPackQty(parsed, hit.id, pendingQty, hit.label);
+        return;
+      }
+      await this.sessions.set(parsed.userId, "mgr_pack_qty", {
+        mgrPackHits: session.payload.mgrPackHits,
+        mgrPackKitId: hit.id,
+        mgrPackKitLabel: hit.label,
+      });
+      await this.askPackQty(parsed, hit.label);
+      return;
+    }
+    if (sub === "qty") {
+      const qty = Number(parts[3]);
+      const session = await this.sessions.get(parsed.userId);
+      const kitId = session.payload.mgrPackKitId;
+      if (!kitId || !Number.isFinite(qty) || qty <= 0) {
+        await this.startPackSearch(parsed);
+        return;
+      }
+      await this.commitPackQty(parsed, kitId, qty, session.payload.mgrPackKitLabel);
+      return;
+    }
+    await this.telegram.sendMessageToChat(parsed.chatId, "Невідома дія упаковки.");
+  }
+
+  private async applyPackQty(
+    parsed: ParsedInbound,
+    query: string,
+    qty: number,
+  ): Promise<void> {
+    const hits = await this.searchKits(query);
+    if (hits.length === 0) {
+      await this.sessions.set(parsed.userId, "mgr_pack_search", {});
+      await this.replyPackNav(
+        parsed,
+        `Комплект «${query}» не знайдено. Уточніть SKU або назву:`,
+        {
+          inlineKeyboard: [
+            [{ text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" }],
+          ],
+        },
+      );
+      return;
+    }
+    if (hits.length > 1) {
+      const mgrPackHits = hits.map((h) => ({
+        id: h.id,
+        label: h.label,
+        sku: h.sku,
+      }));
+      await this.sessions.set(parsed.userId, "mgr_pack_search", {
+        mgrPackHits,
+        mgrPackPendingQty: qty,
+      });
+      const rows: TelegramInlineButton[][] = mgrPackHits.map((h, index) => [
+        {
+          text: h.label.slice(0, 64),
+          callback_data: `mgr:pack:kit:${index}`,
+        },
+      ]);
+      rows.push([{ text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" }]);
+      await this.replyPackNav(
+        parsed,
+        `Знайдено кілька комплектів для «${query}». Оберіть потрібний — додамо +${qty}:`,
+        { inlineKeyboard: rows },
+      );
+      return;
+    }
+    const kit = hits[0]!;
+    await this.commitPackQty(parsed, kit.id, qty, kit.label);
+  }
+
+  private async commitPackQty(
+    parsed: ParsedInbound,
+    kitProductId: string,
+    qty: number,
+    kitLabel?: string | null,
+  ): Promise<void> {
+    try {
+      const draft = await this.packingLists.ensureManualDraft();
+      const updated = await this.packingLists.addKitQtyDelta(draft.id, kitProductId, qty);
+      const line = updated.lines.find((l) => l.kitProductId === kitProductId);
+      const label =
+        kitLabel?.trim() ||
+        (line
+          ? `${line.kitProduct?.sku ?? ""} ${line.kitProduct?.name ?? ""}`.trim()
+          : kitProductId);
+      const total = line?.qtyApproved ?? qty;
+      await this.sessions.resetIdle(parsed.userId);
+      await this.replyPackNav(
+        parsed,
+        `✅ Додано +${qty} → ${label}\nУ заявці зараз: ${total}\nЗаповнення циклу: ${updated.capacityUsed}/${updated.capacityLimit}`,
+        {
+          inlineKeyboard: [
+            [
+              { text: "➕ Ще комплект", callback_data: "mgr:pack:again" },
+              { text: "✖️ Готово", callback_data: "mgr:pack:cancel" },
+            ],
+          ],
+        },
+      );
+    } catch (err) {
+      const msg =
+        err instanceof BadRequestException
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Не вдалося додати до заявки.";
+      await this.replyPackNav(parsed, `❌ ${msg}`, {
+        inlineKeyboard: [
+          [
+            { text: "🔍 Інший пошук", callback_data: "mgr:pack:again" },
+            { text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" },
+          ],
+        ],
+      });
+    }
+  }
+
+  private async searchKits(
+    query: string,
+  ): Promise<Array<{ id: string; sku: string; label: string }>> {
+    const q = query.trim();
+    if (!q) return [];
+    const rows = await this.prisma.product.findMany({
+      where: {
+        kind: ProductKind.KIT,
+        isActive: true,
+        OR: [
+          { sku: { equals: q, mode: "insensitive" } },
+          { sku: { contains: q, mode: "insensitive" } },
+          { name: { contains: q, mode: "insensitive" } },
+        ],
+      },
+      take: PACK_KIT_HIT_LIMIT,
+      orderBy: { sku: "asc" },
+      select: { id: true, sku: true, name: true },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      sku: r.sku,
+      label: `${r.sku} · ${r.name}`.slice(0, 60),
+    }));
+  }
+
+  private async replyPackNav(
+    parsed: ParsedInbound,
+    text: string,
+    options?: { inlineKeyboard?: TelegramInlineButton[][] },
+  ): Promise<void> {
+    const privateChat = this.isPrivateChat(parsed);
+    await this.telegram.sendMessageToChat(parsed.chatId, text, {
+      inlineKeyboard: options?.inlineKeyboard,
+      ...(privateChat
+        ? {
+            menuKeyboard:
+              (await this.sessions.get(parsed.userId)).state === "idle"
+                ? STAFF_MENU_KEYBOARD
+                : STAFF_FLOW_KEYBOARD,
+          }
+        : {}),
+    });
   }
 
   private async startClientSearch(parsed: ParsedInbound, user: AuthUser): Promise<void> {

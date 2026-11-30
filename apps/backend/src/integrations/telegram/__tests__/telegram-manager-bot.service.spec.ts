@@ -57,6 +57,28 @@ function makeSessions(initial: { state?: string; payload?: AnyRec } = {}) {
   return sessions;
 }
 
+
+const defaultPackingLists = {
+  ensureManualDraft: async () => ({
+    id: "pl1",
+    capacityUsed: 0,
+    capacityLimit: 2000,
+    lines: [],
+  }),
+  addKitQtyDelta: async (_id: string, kitProductId: string, delta: number) => ({
+    id: "pl1",
+    capacityUsed: delta,
+    capacityLimit: 2000,
+    lines: [
+      {
+        kitProductId,
+        qtyApproved: delta,
+        kitProduct: { sku: "01-100", name: "Kit A", kind: "KIT" },
+      },
+    ],
+  }),
+};
+
 const staffUser = {
   id: "user-1",
   role: UserRole.MANAGER,
@@ -80,6 +102,7 @@ describe("TelegramManagerBotService", () => {
       } as never,
       { muteConversation: () => undefined, isMuted: () => false } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         answerCallbackQuery: async () => undefined,
         sendMessageToChat: async (_chat: string, text: string) => {
@@ -104,6 +127,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         sendMessageToChat: async (_chat: string, text: string) => {
           sent.push(text);
@@ -151,6 +175,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
           sent.push({ text, options });
@@ -182,6 +207,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
           sent.push({ text, options });
@@ -208,6 +234,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
           sent.push({ text, options });
@@ -251,6 +278,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
           sent.push({ text, options });
@@ -279,6 +307,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
           sent.push({ text, options });
@@ -305,6 +334,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         sendMessageToChat: async (_chat: string, text: string) => {
           sent.push({ text });
@@ -343,6 +373,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       { sendMessageToChat: async () => ({ messageId: 1 }) } as never,
     );
 
@@ -384,6 +415,7 @@ describe("TelegramManagerBotService", () => {
       { assign: async () => ({}) } as never,
       { muteConversation: () => undefined } as never,
       {} as never,
+      defaultPackingLists as never,
       {
         answerCallbackQuery: async () => undefined,
         sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
@@ -429,6 +461,7 @@ describe("TelegramManagerBotService", () => {
           return { ok: true, dest, kind };
         },
       } as never,
+      defaultPackingLists as never,
       {
         answerCallbackQuery: async () => undefined,
         sendMessageToChat: async (_chat: string, text: string) => {
@@ -468,6 +501,7 @@ describe("TelegramManagerBotService", () => {
           return { ok: true, dest, kind };
         },
       } as never,
+      defaultPackingLists as never,
       {
         answerCallbackQuery: async () => undefined,
         sendMessageToChat: async () => ({ messageId: 1 }),
@@ -479,5 +513,200 @@ describe("TelegramManagerBotService", () => {
     assert.equal(calls[0]?.kind, "invoice");
     assert.equal(calls[0]?.dest, "me");
     assert.equal(calls[0]?.managerChatId, "mgr-chat");
+  });
+
+  it("parsePackOneShot extracts sku/name and qty", () => {
+    const svc = new TelegramManagerBotService(
+      { user: { findFirst: async () => staffUser } } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      makeSessions() as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {} as never,
+      defaultPackingLists as never,
+      { sendMessageToChat: async () => ({ messageId: 1 }) } as never,
+    );
+    assert.deepEqual(svc.parsePackOneShot("/pack 01-100 10"), {
+      query: "01-100",
+      qty: 10,
+    });
+    assert.deepEqual(svc.parsePackOneShot("/упаковка Kit Name 5"), {
+      query: "Kit Name",
+      qty: 5,
+    });
+    assert.equal(svc.parsePackOneShot("/pack only"), null);
+    assert.equal(svc.parsePackOneShot("📦 Упаковка"), null);
+  });
+
+  it("starts packing wizard from menu button in private chat", async () => {
+    const sent: Array<{ text: string; options?: AnyRec }> = [];
+    const sessions = makeSessions();
+    const svc = new TelegramManagerBotService(
+      { user: { findFirst: async () => staffUser } } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      sessions as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {} as never,
+      defaultPackingLists as never,
+      {
+        sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
+          sent.push({ text, options });
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    const handled = await svc.tryHandleStaffText(
+      parsed({ text: "📦 Упаковка", isCallback: false, callbackQueryId: null }),
+    );
+    assert.equal(handled, true);
+    assert.equal(sessions.state, "mgr_pack_search");
+    assert.ok(sent.some((s) => /SKU або назву комплекту/i.test(s.text)));
+    assert.ok(
+      sent.some((s) =>
+        JSON.stringify(s.options?.inlineKeyboard ?? []).includes("mgr:pack:cancel"),
+      ),
+    );
+  });
+
+  it("one-shot /pack adds kit qty via packing list service", async () => {
+    const sent: Array<{ text: string; options?: AnyRec }> = [];
+    const deltaCalls: AnyRec[] = [];
+    const sessions = makeSessions();
+    const svc = new TelegramManagerBotService(
+      {
+        user: { findFirst: async () => staffUser },
+        product: {
+          findMany: async () => [{ id: "kit-1", sku: "01-100", name: "Kit A" }],
+        },
+      } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      sessions as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {} as never,
+      {
+        ensureManualDraft: async () => ({ id: "pl1" }),
+        addKitQtyDelta: async (id: string, kitProductId: string, delta: number) => {
+          deltaCalls.push({ id, kitProductId, delta });
+          return {
+            id: "pl1",
+            capacityUsed: 15,
+            capacityLimit: 2000,
+            lines: [
+              {
+                kitProductId,
+                qtyApproved: 15,
+                kitProduct: { sku: "01-100", name: "Kit A" },
+              },
+            ],
+          };
+        },
+      } as never,
+      {
+        sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
+          sent.push({ text, options });
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    const handled = await svc.tryHandleStaffText(
+      parsed({ text: "/pack 01-100 10", isCallback: false, callbackQueryId: null }),
+    );
+    assert.equal(handled, true);
+    assert.equal(deltaCalls[0]?.kitProductId, "kit-1");
+    assert.equal(deltaCalls[0]?.delta, 10);
+    assert.ok(sent.some((s) => /\+10/i.test(s.text) && /15/.test(s.text)));
+    assert.equal(sessions.state, "idle");
+  });
+
+  it("rejects packing in group for unlinked users", async () => {
+    const sent: string[] = [];
+    const svc = new TelegramManagerBotService(
+      { user: { findFirst: async () => null } } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      makeSessions() as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {} as never,
+      defaultPackingLists as never,
+      {
+        sendMessageToChat: async (_chat: string, text: string) => {
+          sent.push(text);
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    const handled = await svc.tryHandleStaffPackingInGroup(
+      parsed({
+        chatId: "-100555",
+        chatType: "supergroup",
+        text: "/pack",
+        isCallback: false,
+        callbackQueryId: null,
+      }),
+    );
+    assert.equal(handled, true);
+    assert.ok(sent.some((t) => /прив'язаним Telegram/i.test(t)));
+  });
+
+  it("qty preset callback commits packing without reply keyboard in group", async () => {
+    const sent: Array<{ text: string; options?: AnyRec }> = [];
+    const sessions = makeSessions({
+      state: "mgr_pack_qty",
+      payload: {
+        mgrPackKitId: "kit-1",
+        mgrPackKitLabel: "01-100 · Kit A",
+      },
+    });
+    const svc = new TelegramManagerBotService(
+      { user: { findFirst: async () => staffUser } } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      sessions as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {} as never,
+      {
+        ensureManualDraft: async () => ({ id: "pl1" }),
+        addKitQtyDelta: async () => ({
+          id: "pl1",
+          capacityUsed: 5,
+          capacityLimit: 2000,
+          lines: [
+            {
+              kitProductId: "kit-1",
+              qtyApproved: 5,
+              kitProduct: { sku: "01-100", name: "Kit A" },
+            },
+          ],
+        }),
+      } as never,
+      {
+        answerCallbackQuery: async () => undefined,
+        sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
+          sent.push({ text, options });
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    await svc.handleCallback(
+      parsed({
+        chatId: "-100555",
+        chatType: "supergroup",
+        text: "mgr:pack:qty:5",
+        callbackQueryId: "cb-q",
+      }),
+    );
+    assert.ok(sent.some((s) => /\+5/i.test(s.text)));
+    assert.ok(sent.every((s) => s.options?.menuKeyboard == null));
+    assert.ok(
+      sent.some((s) =>
+        JSON.stringify(s.options?.inlineKeyboard ?? []).includes("mgr:pack:again"),
+      ),
+    );
   });
 });

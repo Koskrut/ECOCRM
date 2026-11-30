@@ -664,6 +664,22 @@ export class PackingListService {
     return { ...updated, lines: await this.enrichLines(updated.lines) };
   }
 
+  /**
+   * Add delta kits onto an existing DRAFT line (or create at delta).
+   * Used by Telegram manager packing requests («заявка ще N»).
+   */
+  async addKitQtyDelta(id: string, kitProductId: string, delta: number) {
+    const list = await this.get(id);
+    if (list.status !== PackingListStatus.DRAFT) {
+      throw new BadRequestException("Only DRAFT packing lists can be edited");
+    }
+    const add = Math.max(0, Math.round(delta));
+    if (add <= 0) throw new BadRequestException("qty must be positive");
+    const existing = list.lines.find((l) => l.kitProductId === kitProductId);
+    const next = (existing?.qtyApproved ?? 0) + add;
+    return this.addOrSetKitQty(id, kitProductId, next);
+  }
+
   /** Add or raise a kit on the Friday draft from the kit board. */
   async addOrSetKitQty(id: string, kitProductId: string, qtyApproved: number) {
     const list = await this.get(id);

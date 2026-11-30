@@ -4,7 +4,24 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.263**.)_
+_(планируемые изменения после **0.2.264**.)_
+
+## [0.2.264] — 2026-11-30
+
+### Summary
+
+Патч **0.2.264**: Telegram manager **packing wizard** (заявка в DRAFT packing list) + hotfix NP TTN financial DTO + Nest cycle Telegram↔Planning.
+
+### Changed
+
+- **Telegram staff packing:** меню/пошук KIT, qty presets, `/pack SKU qty`; `PackingListService.addKitQtyDelta` / `ensureManualDraft`; group + private.
+- **NP TTN:** value-import `CreateNpTtnDto` + `restoreNpFinancialFieldsFromRaw` (COD / payer / paymentMethod після ValidationPipe).
+- **DI:** `forwardRef` для Telegram↔ProductionPlanning↔Notifications (уникаємо undefined import).
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.264`**.
+- Нових Prisma-міграцій немає.
 
 ## [0.2.263] — 2026-11-30
 

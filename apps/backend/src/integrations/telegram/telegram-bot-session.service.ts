@@ -69,6 +69,14 @@ export type BotSessionPayload = {
   mgrClientChatId?: string | null;
   /** Linked CRM staff temporarily using the client shop on the same bot. */
   staffShopMode?: boolean;
+  /** Manager packing wizard: kit search hits (callback indices). */
+  mgrPackHits?: Array<{ id: string; label: string; sku: string }>;
+  /** Selected kit product id for qty step. */
+  mgrPackKitId?: string;
+  /** Selected kit label for confirm messages. */
+  mgrPackKitLabel?: string;
+  /** One-shot `/pack … qty` when several kits matched — apply after kit pick. */
+  mgrPackPendingQty?: number;
 };
 
 @Injectable()

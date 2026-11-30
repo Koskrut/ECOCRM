@@ -29,6 +29,11 @@ import { TelegramService } from "./telegram.service";
     IntegrationPortsModule,
     ContactsModule,
     ProductsModule,
+    // ProductionPlanning → Notifications → Telegram; load lazily after Telegram exports.
+    forwardRef(
+      () =>
+        require("../../production-planning/production-planning.module").ProductionPlanningModule,
+    ),
     forwardRef(() => StoreModule),
     forwardRef(() => AuthModule),
     forwardRef(() => NotificationsModule),

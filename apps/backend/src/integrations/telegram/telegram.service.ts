@@ -877,6 +877,11 @@ export class TelegramService {
     } catch (error) {
       if (!this.isUniqueConstraintError(error)) throw error;
     }
+
+    // Packing requests (/pack, wizard text) — inline buttons; no sticky reply keyboard in groups.
+    if (this.managerBot) {
+      await this.managerBot.tryHandleStaffPackingInGroup(parsed);
+    }
   }
 
   private async handleMyChatMemberUpdate(update: TelegramUpdate): Promise<void> {

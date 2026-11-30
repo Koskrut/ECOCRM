@@ -14,6 +14,7 @@ export const CLIENT_MENU_BUTTONS = [MENU_CATALOG, MENU_CART, MENU_ORDERS, MENU_M
 /** Reply-keyboard for CRM staff (managers) on the shared bot. */
 export const MENU_STAFF_CLIENT = "👤 Клієнт";
 export const MENU_STAFF_DOCS = "📄 За номером";
+export const MENU_STAFF_PACK = "📦 Упаковка";
 export const MENU_STAFF_HOME = "🏠 Меню";
 export const MENU_STAFF_SHOP = "🛍 Магазин";
 export const MENU_STAFF_CANCEL = "✖️ Скасувати";
@@ -21,6 +22,7 @@ export const MENU_STAFF_CANCEL = "✖️ Скасувати";
 export const STAFF_MENU_BUTTONS = [
   MENU_STAFF_CLIENT,
   MENU_STAFF_DOCS,
+  MENU_STAFF_PACK,
   MENU_STAFF_HOME,
   MENU_STAFF_SHOP,
   MENU_STAFF_CANCEL,
@@ -28,7 +30,8 @@ export const STAFF_MENU_BUTTONS = [
 
 export const STAFF_MENU_KEYBOARD: string[][] = [
   [MENU_STAFF_CLIENT, MENU_STAFF_DOCS],
-  [MENU_STAFF_SHOP, MENU_STAFF_HOME],
+  [MENU_STAFF_PACK, MENU_STAFF_SHOP],
+  [MENU_STAFF_HOME],
 ];
 
 export const STAFF_FLOW_KEYBOARD: string[][] = [[MENU_STAFF_CANCEL], [MENU_STAFF_HOME]];
@@ -37,8 +40,15 @@ export const TELEGRAM_STAFF_WELCOME =
   "Меню менеджера CRM.\n\n" +
   "• Клієнт — пошук → замовлення → PDF собі або клієнту\n" +
   "• За номером — рахунок / РН за номером замовлення\n" +
+  "• Упаковка — заявка комплекту в DRAFT packing list\n" +
   "• Магазин — режим клієнта (каталог / кошик)\n\n" +
   "Сповіщення приходитимуть у цей чат.";
+
+export const TELEGRAM_STAFF_ASK_PACK =
+  "Заявка на упаковку.\nНапишіть SKU або назву комплекту (або /pack SKU qty):";
+
+export const TELEGRAM_STAFF_ASK_PACK_QTY =
+  "Скільки одиниць додати до заявки? Оберіть кнопку або напишіть число:";
 
 export const TELEGRAM_STAFF_SHORT =
   "Оберіть дію кнопкою нижче.";
@@ -220,7 +230,11 @@ export type BotSessionState =
   /** Manager: waiting for client phone/name query. */
   | "mgr_search"
   /** Manager: waiting for order number for /docs. */
-  | "mgr_docs";
+  | "mgr_docs"
+  /** Manager: packing request — kit search query. */
+  | "mgr_pack_search"
+  /** Manager: packing request — waiting for qty. */
+  | "mgr_pack_qty";
 
 export type InlineBtn =
   | { text: string; callback_data: string }

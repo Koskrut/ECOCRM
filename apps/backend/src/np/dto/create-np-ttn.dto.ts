@@ -160,6 +160,7 @@ export class CreateNpTtnDto {
 
   /** Cash on delivery (наложений платіж) in UAH — NP AfterpaymentOnGoodsCost */
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @Min(0)
   afterpaymentOnGoodsCost?: number;

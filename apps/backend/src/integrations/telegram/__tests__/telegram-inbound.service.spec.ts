@@ -485,6 +485,54 @@ describe("TelegramService.handleInboundUpdate", () => {
     assert.match(String(calls.messageCreate[0]?.data?.text ?? ""), /Оля.*Хто на зміні/);
   });
 
+  it("routes staff-group /pack text to manager packing after Inbox mirror", async () => {
+    harness.settings.getTelegramSecrets = async () => ({
+      botToken: "T",
+      webhookSecret: "S",
+      publicBaseUrl: "https://api.example.com",
+      leadCompanyId: null,
+      staffGroupChatId: "-100555",
+    });
+    const { prisma, calls } = makePrisma({
+      conversation: {
+        findUnique: async () => null,
+        create: async () => ({ id: "conv-staff", status: "OPEN" }),
+        update: async () => ({}),
+        updateMany: async () => ({ count: 0 }),
+      },
+      user: {
+        findFirst: async () => ({ id: "user-1", fullName: "Оля" }),
+      },
+    });
+    const staffHarness = makeService(prisma);
+    staffHarness.settings.getTelegramSecrets = harness.settings.getTelegramSecrets;
+    const packCalls: AnyRec[] = [];
+    (staffHarness.service as unknown as AnyRec).managerBot = {
+      isManagerCallback: () => false,
+      handleCallback: async () => false,
+      tryHandleStaffPackingInGroup: async (parsed: AnyRec) => {
+        packCalls.push(parsed);
+        return true;
+      },
+    };
+
+    await staffHarness.service.handleInboundUpdate({
+      update_id: 53,
+      message: {
+        message_id: 530,
+        date: 1700000000,
+        chat: { id: -100555, type: "supergroup", title: "SUPREX Team" },
+        from: { id: 777, first_name: "Оля" },
+        text: "/pack 01-100 2",
+      },
+    });
+
+    assert.equal(calls.messageCreate.length, 1);
+    assert.equal(packCalls.length, 1);
+    assert.equal(packCalls[0]?.text, "/pack 01-100 2");
+    assert.equal(packCalls[0]?.chatId, "-100555");
+  });
+
   it("leaves a non-staff group even when a staff group is configured", async () => {
     harness.settings.getTelegramSecrets = async () => ({
       botToken: "T",
