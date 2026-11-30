@@ -94,6 +94,10 @@ export class AuthService {
       throw new UnauthorizedException("Invalid login or password");
     }
 
+    if (!user.isActive) {
+      throw new UnauthorizedException("User is inactive");
+    }
+
     if (needsRehash(user.passwordHash)) {
       const newHash = hashPassword(dto.password);
       await this.prisma.user.update({
@@ -243,6 +247,10 @@ export class AuthService {
       throw new UnauthorizedException("Недійсний або застарілий код");
     }
 
+    if (!account.isActive) {
+      throw new UnauthorizedException("User is inactive");
+    }
+
     await this.prisma.passwordResetCode.deleteMany({ where: { email: normalized } });
     await this.prisma.user.update({
       where: { id: account.id },
@@ -276,6 +284,9 @@ export class AuthService {
       throw new UnauthorizedException(
         "Этот аккаунт Telegram не привязан к пользователю CRM. Подключите Telegram в настройках (войдите по email и паролю).",
       );
+    }
+    if (!user.isActive) {
+      throw new UnauthorizedException("User is inactive");
     }
 
     return this.buildAuthResponse(user);

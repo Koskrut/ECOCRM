@@ -16,6 +16,29 @@ export class UsersController {
     return { items: await this.usersService.listUsers(req.user, scope) };
   }
 
+  @Get(":id/dismiss-impact")
+  @Roles(UserRole.ADMIN)
+  @RequirePermission(PermissionKeys.UsersManage)
+  async dismissImpact(@Param("id") id: string) {
+    return this.usersService.getDismissImpact(id);
+  }
+
+  @Post(":id/dismiss")
+  @Roles(UserRole.ADMIN)
+  @RequirePermission(PermissionKeys.UsersManage)
+  async dismiss(@Param("id") id: string, @Req() req: Request & { user?: AuthUser }) {
+    const user = await this.usersService.dismissUser(id, req.user);
+    return { user };
+  }
+
+  @Post(":id/restore")
+  @Roles(UserRole.ADMIN)
+  @RequirePermission(PermissionKeys.UsersManage)
+  async restore(@Param("id") id: string) {
+    const user = await this.usersService.restoreUser(id);
+    return { user };
+  }
+
   @Get(":id")
   async getOne(@Param("id") id: string, @Req() req: Request & { user?: AuthUser }) {
     const user = await this.usersService.getUserById(id, req.user);
@@ -71,7 +94,6 @@ export class UsersController {
           : String(body.password).trim() === ""
             ? undefined
             : String(body.password),
-      isActive: body.isActive !== undefined ? Boolean(body.isActive) : undefined,
       routeStartLat: numOrNull(body.routeStartLat),
       routeStartLng: numOrNull(body.routeStartLng),
       routeEndLat: numOrNull(body.routeEndLat),

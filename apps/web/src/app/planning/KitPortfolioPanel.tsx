@@ -239,18 +239,11 @@ export function KitPortfolioPanel({
   const orderPart = async (componentId: string, qty: number, label: string) => {
     setActing(componentId);
     try {
-      let draftId = view?.week.factoryDraftId ?? null;
-      if (!draftId) {
-        const created = await planningApi.createFactoryOrder({
-          lines: [{ partProductId: componentId, qtyOrdered: qty }],
-        });
-        draftId = created.id;
-      } else {
-        await planningApi.addFactoryLine(draftId, {
-          partProductId: componentId,
-          qtyOrdered: qty,
-        });
-      }
+      // Always resolve via API — do not trust stale view.week.factoryDraftId
+      // (parallel clicks / slow reload previously created a second draft).
+      await planningApi.appendFactoryLinesToDraft({
+        lines: [{ partProductId: componentId, qtyOrdered: qty }],
+      });
       setToast(kb.factoryToast(label, qty));
       await load();
     } catch (e) {

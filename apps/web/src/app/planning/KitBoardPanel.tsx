@@ -119,17 +119,8 @@ async function addLinesToFactoryDraft(
   if (lines.length === 0) {
     throw new Error(strings.planning.kitBoard.noParts);
   }
-  const orders = await planningApi.listFactoryOrders(10);
-  // Only reuse the newest order when it is still a draft — never an older abandoned DRAFT.
-  const newest = orders[0] ?? null;
-  if (newest?.status === "DRAFT") {
-    for (const line of lines) {
-      await planningApi.addFactoryLine(newest.id, line);
-    }
-    return newest.id;
-  }
-  const created = await planningApi.createFactoryOrder({ lines });
-  return created.id;
+  const order = await planningApi.appendFactoryLinesToDraft({ lines });
+  return order.id;
 }
 
 async function addKitPartsToFactoryRequest(row: KitBoardRow, kitQty: number) {

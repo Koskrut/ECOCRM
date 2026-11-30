@@ -44,6 +44,9 @@ export class PaymentsController {
         q: q.q,
         dateFrom: q.dateFrom,
         dateTo: q.dateTo,
+        ownerId: q.ownerId,
+        currency: q.currency,
+        createdByUserId: q.createdByUserId,
         sourceType:
           q.sourceType === "CASH"
             ? PaymentSourceType.CASH

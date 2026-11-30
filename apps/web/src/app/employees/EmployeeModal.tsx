@@ -35,7 +35,6 @@ type FormSnapshot = {
   fullName: string;
   username: string;
   role: UserRole;
-  isActive: boolean;
   leadId: string;
   fuelLitersPer100km: string;
   fuelPricePerLiter: string;
@@ -74,7 +73,6 @@ function snapshotFromForm(
   fullName: string,
   username: string,
   role: UserRole,
-  isActive: boolean,
   leadId: string,
   fuelLitersPer100km: string,
   fuelPricePerLiter: string,
@@ -93,7 +91,6 @@ function snapshotFromForm(
     fullName: fullName.trim(),
     username: username.trim(),
     role,
-    isActive,
     leadId,
     fuelLitersPer100km: fuelLitersPer100km.trim(),
     fuelPricePerLiter: fuelPricePerLiter.trim(),
@@ -140,6 +137,7 @@ export function EmployeeModal({
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<UserRole>("USER");
   const [isActive, setIsActive] = useState(true);
+  const [dismissedAt, setDismissedAt] = useState<string | null>(null);
   const [createdAt, setCreatedAt] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [initialRole, setInitialRole] = useState<UserRole>("USER");
@@ -192,7 +190,6 @@ export function EmployeeModal({
         fullName,
         username,
         role,
-        isActive,
         leadId,
         fuelLitersPer100km,
         fuelPricePerLiter,
@@ -211,7 +208,6 @@ export function EmployeeModal({
       fullName,
       username,
       role,
-      isActive,
       leadId,
       fuelLitersPer100km,
       fuelPricePerLiter,
@@ -251,6 +247,7 @@ export function EmployeeModal({
     setRole(user.role ?? "USER");
     setInitialRole(user.role ?? "USER");
     setIsActive(user.isActive !== false);
+    setDismissedAt(user.dismissedAt ?? null);
     setCreatedAt(user.createdAt ?? null);
     setPassword("");
     routeStartResetRef.current({
@@ -286,7 +283,6 @@ export function EmployeeModal({
       user.fullName ?? "",
       user.username ?? "",
       user.role ?? "USER",
-      user.isActive !== false,
       user.leadId ?? "",
       fp?.fuelLitersPer100km != null ? String(fp.fuelLitersPer100km) : "8",
       fp?.fuelPricePerLiter != null ? String(fp.fuelPricePerLiter) : "",
@@ -326,6 +322,7 @@ export function EmployeeModal({
       setRole("USER");
       setInitialRole("USER");
       setIsActive(true);
+      setDismissedAt(null);
       setCreatedAt(null);
       setPassword("");
       routeStartResetRef.current({});
@@ -490,7 +487,6 @@ export function EmployeeModal({
           username: username.trim() || undefined,
           password: password.trim(),
           role,
-          isActive,
         });
       } else {
         if (!userId) throw new Error("Missing user id");
@@ -502,7 +498,6 @@ export function EmployeeModal({
           fullName: fullName.trim() || null,
           username: username.trim() || null,
           ...(password.trim().length > 0 ? { password: password.trim() } : {}),
-          isActive,
           routeStartLat: parseCoord(routeStart.lat),
           routeStartLng: parseCoord(routeStart.lng),
           routeEndLat: parseCoord(routeEnd.lat),
@@ -566,6 +561,80 @@ export function EmployeeModal({
 
     try {
       await usersApi.remove(userId);
+      onSaved();
+      onClose();
+    } catch (e) {
+      setError(getUserFriendlyApiError(e, t.failed));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const dismissEmployee = async () => {
+    if (!userId) return;
+    const name = fullName.trim() || email;
+    let impactLines = "";
+    try {
+      const impact = await usersApi.dismissImpact(userId);
+      const lines: string[] = [];
+      if (impact.openTasks > 0) lines.push(t.dismissImpactOpenTasks(impact.openTasks));
+      if (impact.pendingCallQueueItems > 0) {
+        lines.push(t.dismissImpactCallQueue(impact.pendingCallQueueItems));
+      }
+      if (impact.openConversations > 0) {
+        lines.push(t.dismissImpactConversations(impact.openConversations));
+      }
+      if (impact.directReports > 0) lines.push(t.dismissImpactReports(impact.directReports));
+      if (impact.warehouses > 0) lines.push(t.dismissImpactWarehouses(impact.warehouses));
+      if (impact.openTasks > 0 || impact.pendingCallQueueItems > 0) {
+        lines.push(t.dismissImpactKeepTasks);
+      }
+      if (lines.length > 0) impactLines = `\n\n${lines.join("\n")}`;
+    } catch {
+      // proceed without impact details
+    }
+
+    const ok = await confirm({
+      title: t.dismissTitle,
+      message: `${t.dismissConfirm(name)}${impactLines}`,
+      destructive: true,
+      confirmText: t.dismiss,
+    });
+    if (!ok) return;
+
+    setSaving(true);
+    setError(null);
+    try {
+      const user = await usersApi.dismiss(userId);
+      setLoadedUser(user);
+      applyUserToForm(user);
+      pushToast(t.discardedSaved, "success");
+      onSaved();
+      onClose();
+    } catch (e) {
+      setError(getUserFriendlyApiError(e, t.failed));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const restoreEmployee = async () => {
+    if (!userId) return;
+    const name = fullName.trim() || email;
+    const ok = await confirm({
+      title: t.restoreTitle,
+      message: t.restoreConfirm(name),
+      confirmText: t.restore,
+    });
+    if (!ok) return;
+
+    setSaving(true);
+    setError(null);
+    try {
+      const user = await usersApi.restore(userId);
+      setLoadedUser(user);
+      applyUserToForm(user);
+      pushToast(t.restoredSaved, "success");
       onSaved();
       onClose();
     } catch (e) {
@@ -683,24 +752,19 @@ export function EmployeeModal({
           </select>
         </div>
 
-        <label className="flex cursor-pointer items-start gap-3">
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={isActive}
-            onChange={(e) => setIsActive(e.target.checked)}
-            disabled={saving}
-          />
-          <span>
-            <span className="text-sm font-medium text-zinc-900">{t.isActive}</span>
-            <span className="mt-0.5 block text-xs text-zinc-500">{t.isActiveHint}</span>
-          </span>
-        </label>
-
         {mode === "edit" && createdAt ? (
           <div>
             <span className="text-xs font-medium text-zinc-500">{t.createdAt}</span>
             <p className="mt-0.5 text-sm text-zinc-700">{formatDateTime(createdAt)}</p>
+          </div>
+        ) : null}
+
+        {mode === "edit" && !isActive ? (
+          <div>
+            <span className="text-xs font-medium text-zinc-500">{t.dismissedAt}</span>
+            <p className="mt-0.5 text-sm text-zinc-700">
+              {dismissedAt ? formatDateTime(dismissedAt) : "—"}
+            </p>
           </div>
         ) : null}
       </div>
@@ -1015,9 +1079,31 @@ export function EmployeeModal({
     </div>
   );
 
+  const canDismissOrRestore = mode === "edit" && !!userId && actorRole === "ADMIN";
+
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div>
+      <div className="flex flex-wrap items-center gap-2">
+        {canDismissOrRestore && isActive ? (
+          <button
+            type="button"
+            onClick={() => void dismissEmployee()}
+            disabled={saving}
+            className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+          >
+            {t.dismiss}
+          </button>
+        ) : null}
+        {canDismissOrRestore && !isActive ? (
+          <button
+            type="button"
+            onClick={() => void restoreEmployee()}
+            disabled={saving}
+            className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+          >
+            {t.restore}
+          </button>
+        ) : null}
         {canDelete ? (
           <button
             type="button"
@@ -1038,7 +1124,7 @@ export function EmployeeModal({
         >
           {t.cancel}
         </button>
-        {activeTab !== "dayPlan" && activeTab !== "access" ? (
+        {activeTab !== "dayPlan" && activeTab !== "access" && isActive ? (
           <button type="button" onClick={() => void save()} disabled={saving || loadingUser} className="btn-primary">
             {saving ? t.saving : t.save}
           </button>

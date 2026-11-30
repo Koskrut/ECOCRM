@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Employee } from "./EmployeeModal";
 import { EmployeeModal } from "./EmployeeModal";
+import { ActiveEmployeesTree } from "./ActiveEmployeesTree";
 import {
   OrgChartFlow,
   loadAssignments,
@@ -12,42 +13,55 @@ import {
   loadExtraSlots,
   saveExtraSlots,
   getSlotLabelForEmployee,
-  getRegionsForEmployee,
   type OrgAssignments,
   type RegionAssignments,
 } from "./OrgChartFlow";
 import { apiHttp } from "../../lib/api/client";
-import { ErrorPanel, PageLoading } from "@/components/feedback";
+import { ErrorPanel, PageLoading, useConfirm, useToast } from "@/components/feedback";
 import { formatUserRole } from "@/lib/roleLabels";
 import { dayPlanSettingsApi } from "@/lib/api/resources/day-plan-settings";
+import { usersApi } from "@/lib/api/resources/users";
+import { getUserFriendlyApiError } from "@/lib/api/errors";
+import { formatDateTime } from "@/lib/crmDatetime";
 import { strings } from "@/locales";
 
 type UsersResponse = {
   items?: Employee[];
 };
 
-type Tab = "list" | "structure";
+type Tab = "active" | "dismissed" | "structure";
 
 export default function EmployeesPage() {
-  const [tab, setTab] = useState<Tab>("list");
+  const [tab, setTab] = useState<Tab>("active");
   const [items, setItems] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [assignments, setAssignments] = useState<OrgAssignments>(() => loadAssignments());
   const [regionAssignments, setRegionAssignments] = useState<RegionAssignments>(() =>
-    loadRegionAssignments()
+    loadRegionAssignments(),
   );
   const [extraSlotIds, setExtraSlotIds] = useState<string[]>(() => loadExtraSlots());
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [structureSaveStatus, setStructureSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [structureSaveStatus, setStructureSaveStatus] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
   const [structureSaveError, setStructureSaveError] = useState<string | null>(null);
   const [modalMode, setModalMode] = useState<"create" | "edit">("create");
   const [editing, setEditing] = useState<Employee | null>(null);
-  const [dayPlanOverrideUserIds, setDayPlanOverrideUserIds] = useState<Set<string>>(() => new Set());
+  const [dayPlanOverrideUserIds, setDayPlanOverrideUserIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [actorRole, setActorRole] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const t = strings.employees.page;
-  const dayPlanT = strings.dayPlan;
+  const modalT = strings.employees.modal;
+  const { confirm } = useConfirm();
+  const { pushToast } = useToast();
+
+  const activeItems = useMemo(() => items.filter((u) => u.isActive !== false), [items]);
+  const dismissedItems = useMemo(() => items.filter((u) => u.isActive === false), [items]);
 
   useEffect(() => {
     saveAssignments(assignments);
@@ -62,8 +76,8 @@ export default function EmployeesPage() {
   }, [extraSlotIds]);
 
   useEffect(() => {
-    if (items.length === 0) return;
-    const ids = new Set(items.map((e) => e.id));
+    if (activeItems.length === 0) return;
+    const ids = new Set(activeItems.map((e) => e.id));
     setAssignments((prev) => {
       const next = { ...prev };
       let changed = false;
@@ -76,7 +90,7 @@ export default function EmployeesPage() {
       }
       return changed ? next : prev;
     });
-  }, [items]);
+  }, [activeItems]);
 
   const load = async () => {
     setLoading(true);
@@ -103,7 +117,8 @@ export default function EmployeesPage() {
     void apiHttp
       .get<{ user?: { role?: string } }>("/auth/me")
       .then(async (r) => {
-        const role = r.data?.user?.role;
+        const role = r.data?.user?.role ?? null;
+        setActorRole(role);
         if (role !== "ADMIN" && role !== "LEAD") return;
         try {
           const data = await dayPlanSettingsApi.listUsersWithOverrides();
@@ -117,7 +132,9 @@ export default function EmployeesPage() {
 
   useEffect(() => {
     apiHttp
-      .get<{ assignments: OrgAssignments; extraSlots: string[]; regions: RegionAssignments }>("/settings/org-chart")
+      .get<{ assignments: OrgAssignments; extraSlots: string[]; regions: RegionAssignments }>(
+        "/settings/org-chart",
+      )
       .then((r) => {
         if (r.status >= 400) return;
         const d = r.data;
@@ -150,8 +167,10 @@ export default function EmployeesPage() {
       setTimeout(() => setStructureSaveStatus("idle"), 2000);
     } catch (e) {
       const message =
-        (e as { response?: { data?: { message?: string | string[]; error?: string } } })?.response?.data?.message ??
-        (e as { response?: { data?: { message?: string | string[]; error?: string } } })?.response?.data?.error ??
+        (e as { response?: { data?: { message?: string | string[]; error?: string } } })?.response
+          ?.data?.message ??
+        (e as { response?: { data?: { message?: string | string[]; error?: string } } })?.response
+          ?.data?.error ??
         (e instanceof Error ? e.message : "unknown");
       setStructureSaveError(Array.isArray(message) ? message.join(" | ") : String(message));
       setStructureSaveStatus("error");
@@ -174,38 +193,52 @@ export default function EmployeesPage() {
     setModalOpen(true);
   };
 
+  const restoreFromList = async (u: Employee) => {
+    const name = u.fullName?.trim() || u.email;
+    const ok = await confirm({
+      title: modalT.restoreTitle,
+      message: modalT.restoreConfirm(name),
+      confirmText: modalT.restore,
+    });
+    if (!ok) return;
+
+    setRestoringId(u.id);
+    try {
+      await usersApi.restore(u.id);
+      pushToast(modalT.restoredSaved, "success");
+      await load();
+    } catch (e) {
+      pushToast(getUserFriendlyApiError(e, modalT.failed), "error");
+    } finally {
+      setRestoringId(null);
+    }
+  };
+
+  const tabBtn = (id: Tab, label: string) => (
+    <button
+      type="button"
+      onClick={() => setTab(id)}
+      className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+        tab === id ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-600 hover:text-zinc-900"
+      }`}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <h1 className="text-xl font-semibold text-zinc-900">{t.title}</h1>
 
         <div className="flex items-center gap-2">
           <div className="flex rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5">
-            <button
-              type="button"
-              onClick={() => setTab("list")}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                tab === "list" ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-600 hover:text-zinc-900"
-              }`}
-            >
-              {t.tabList}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("structure")}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                tab === "structure" ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-600 hover:text-zinc-900"
-              }`}
-            >
-              {t.tabStructure}
-            </button>
+            {tabBtn("active", `${t.tabActive} (${activeItems.length})`)}
+            {tabBtn("dismissed", `${t.tabDismissed} (${dismissedItems.length})`)}
+            {tabBtn("structure", t.tabStructure)}
           </div>
-          {tab === "list" && (
-            <button
-              type="button"
-              onClick={openCreate}
-              className="btn-primary"
-            >
+          {tab === "active" && (
+            <button type="button" onClick={openCreate} className="btn-primary">
               + {t.addEmployee}
             </button>
           )}
@@ -225,7 +258,7 @@ export default function EmployeesPage() {
             </div>
           )}
           <OrgChartFlow
-            employees={items}
+            employees={activeItems}
             assignments={assignments}
             regionAssignments={regionAssignments}
             extraSlotIds={extraSlotIds}
@@ -254,80 +287,97 @@ export default function EmployeesPage() {
         </div>
       )}
 
-      {tab === "list" && (
-      <div className="mt-4 rounded-lg border border-zinc-200 bg-white">
-        {loading ? (
-          <div className="p-4">
-            <PageLoading inline />
-          </div>
-        ) : err ? (
-          <div className="p-4">
-            <ErrorPanel variant="inline" message={err} onRetry={() => void load()} />
-          </div>
-        ) : items.length === 0 ? (
-          <div className="p-4 text-sm text-zinc-500">{t.empty}</div>
-        ) : (
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-zinc-200 text-xs text-zinc-500">
-              <tr>
-                <th className="px-4 py-3">{t.colName}</th>
-                <th className="px-4 py-3">{t.colEmail}</th>
-                <th className="px-4 py-3">{t.colRole}</th>
-                <th className="px-4 py-3">{t.colStructurePosition}</th>
-                <th className="px-4 py-3">{t.colRegions}</th>
-                <th className="px-4 py-3"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((u) => (
-                <tr key={u.id} className="border-b border-zinc-100 last:border-b-0">
-                  <td className="px-4 py-3 text-zinc-900">
-                    <span className="inline-flex items-center gap-2">
-                      {u.fullName ?? "—"}
-                      {dayPlanOverrideUserIds.has(u.id) ? (
-                        <span
-                          title={dayPlanT.customPlanBadge}
-                          className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-800"
-                        >
-                          {dayPlanT.customPlanShort}
-                        </span>
-                      ) : null}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-zinc-700">{u.email}</td>
-                  <td className="px-4 py-3">
-                    <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2 py-1 text-xs text-zinc-700">
-                      {formatUserRole(u.role)}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-zinc-600">
-                    {getSlotLabelForEmployee(assignments, u.id) ?? "—"}
-                  </td>
-                  <td className="px-4 py-3 text-zinc-600 text-xs">
-                    {getRegionsForEmployee(assignments, regionAssignments, u.id).join(", ") || "—"}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(u)}
-                      className="rounded-md border border-zinc-200 px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50"
-                    >
-                      {t.edit}
-                    </button>
-                  </td>
+      {tab === "active" && (
+        <div className="mt-4 rounded-lg border border-zinc-200 bg-white">
+          {loading ? (
+            <div className="p-4">
+              <PageLoading inline />
+            </div>
+          ) : err ? (
+            <div className="p-4">
+              <ErrorPanel variant="inline" message={err} onRetry={() => void load()} />
+            </div>
+          ) : (
+            <ActiveEmployeesTree
+              employees={activeItems}
+              getSlotLabel={(id) => getSlotLabelForEmployee(assignments, id)}
+              dayPlanOverrideUserIds={dayPlanOverrideUserIds}
+              onEdit={openEdit}
+            />
+          )}
+        </div>
+      )}
+
+      {tab === "dismissed" && (
+        <div className="mt-4 rounded-lg border border-zinc-200 bg-white">
+          {loading ? (
+            <div className="p-4">
+              <PageLoading inline />
+            </div>
+          ) : err ? (
+            <div className="p-4">
+              <ErrorPanel variant="inline" message={err} onRetry={() => void load()} />
+            </div>
+          ) : dismissedItems.length === 0 ? (
+            <div className="p-4 text-sm text-zinc-500">{t.emptyDismissed}</div>
+          ) : (
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-zinc-200 text-xs text-zinc-500">
+                <tr>
+                  <th className="px-4 py-3">{t.colName}</th>
+                  <th className="px-4 py-3">{t.colEmail}</th>
+                  <th className="px-4 py-3">{t.colRole}</th>
+                  <th className="px-4 py-3">{t.colDismissedAt}</th>
+                  <th className="px-4 py-3"></th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+              </thead>
+              <tbody>
+                {dismissedItems.map((u) => (
+                  <tr key={u.id} className="border-b border-zinc-100 last:border-b-0">
+                    <td className="px-4 py-3 text-zinc-900">{u.fullName ?? "—"}</td>
+                    <td className="px-4 py-3 text-zinc-700">{u.email}</td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2 py-1 text-xs text-zinc-700">
+                        {formatUserRole(u.role)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-zinc-600">
+                      {u.dismissedAt ? formatDateTime(u.dismissedAt) : "—"}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(u)}
+                          className="rounded-md border border-zinc-200 px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50"
+                        >
+                          {t.edit}
+                        </button>
+                        {actorRole === "ADMIN" ? (
+                          <button
+                            type="button"
+                            onClick={() => void restoreFromList(u)}
+                            disabled={restoringId === u.id}
+                            className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                          >
+                            {t.restore}
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
       )}
 
       <EmployeeModal
         open={modalOpen}
         mode={modalMode}
         initial={editing}
-        allEmployees={items}
+        allEmployees={activeItems}
         onClose={() => setModalOpen(false)}
         onSaved={load}
       />

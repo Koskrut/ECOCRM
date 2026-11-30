@@ -126,6 +126,10 @@ class InMemoryPipelinePrisma {
     count: async () => this.history.length,
   };
 
+  user = {
+    findUnique: async () => ({ isActive: true }),
+  };
+
   async $transaction<T>(ops: Array<Promise<T>>): Promise<T[]> {
     return Promise.all(ops);
   }

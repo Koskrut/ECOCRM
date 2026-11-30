@@ -148,6 +148,12 @@ type ListPaymentsParams = {
   sourceType?: PaymentSourceType;
   dateFrom?: string;
   dateTo?: string;
+  /** Order owner (manager). */
+  ownerId?: string;
+  /** Payment currency code. */
+  currency?: string;
+  /** User who created the payment. */
+  createdByUserId?: string;
   page: number;
   pageSize: number;
   offset: number;
@@ -340,6 +346,31 @@ export class PaymentsService {
         where =
           Object.keys(where).length === 0 ? dateFilter : { AND: [where, dateFilter] };
       }
+    }
+
+    const ownerId = params.ownerId?.trim();
+    if (ownerId) {
+      const ownerFilter: Prisma.PaymentWhereInput = { order: { ownerId } };
+      where =
+        Object.keys(where).length === 0 ? ownerFilter : { AND: [where, ownerFilter] };
+    }
+
+    const currency = params.currency?.trim().toUpperCase();
+    if (currency) {
+      const currencyFilter: Prisma.PaymentWhereInput = { currency };
+      where =
+        Object.keys(where).length === 0
+          ? currencyFilter
+          : { AND: [where, currencyFilter] };
+    }
+
+    const createdByUserId = params.createdByUserId?.trim();
+    if (createdByUserId) {
+      const createdByFilter: Prisma.PaymentWhereInput = { createdByUserId };
+      where =
+        Object.keys(where).length === 0
+          ? createdByFilter
+          : { AND: [where, createdByFilter] };
     }
 
     try {

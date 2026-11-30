@@ -9,6 +9,7 @@ import { NestFactory } from "@nestjs/core";
 import { JwtAuthGuard } from "../../auth/jwt-auth.guard";
 import { RolesGuard } from "../../auth/roles.guard";
 import { signJwt } from "../../auth/jwt";
+import { PrismaService } from "../../prisma/prisma.service";
 
 import { ModuleAccessGuard } from "../gating/module-access.guard";
 import { EnabledModulesProvider } from "../enabled/enabled-modules.provider";
@@ -89,6 +90,14 @@ class TestLicenseStateProvider extends LicenseStateProvider {
           lastHttpStatus: null,
           lastError: null,
         }),
+      },
+    },
+    {
+      provide: PrismaService,
+      useValue: {
+        user: {
+          findUnique: async () => ({ isActive: true }),
+        },
       },
     },
     { provide: APP_GUARD, useClass: JwtAuthGuard },

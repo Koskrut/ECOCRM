@@ -1218,6 +1218,15 @@ export const planningApi = {
     const res = await apiHttp.post<FactoryOrder>("/planning/factory/orders", payload ?? {});
     return res.data;
   },
+  /** Append to newest DRAFT factory order, or create one if none exists. */
+  appendFactoryLinesToDraft: async (payload: {
+    lines: Array<{ partProductId: string; qtyOrdered: number; dueAt?: string | null }>;
+    note?: string;
+    dueAt?: string;
+  }): Promise<FactoryOrder> => {
+    const res = await apiHttp.post<FactoryOrder>("/planning/factory/orders/append-to-draft", payload);
+    return res.data;
+  },
   updateFactoryLines: async (
     id: string,
     lines: Array<{ partProductId: string; qtyOrdered: number; dueAt?: string | null }>,

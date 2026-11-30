@@ -977,7 +977,7 @@ export function MakeOrderScreen({
                       void (async () => {
                         setBusyFactory(true);
                         try {
-                          await planningApi.createFactoryOrder({
+                          await planningApi.appendFactoryLinesToDraft({
                             lines: [
                               {
                                 partProductId: row.partProductId!,

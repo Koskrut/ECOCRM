@@ -24,6 +24,7 @@ export type User = {
   fullName?: string | null;
   role: UserRole;
   isActive?: boolean;
+  dismissedAt?: string | null;
   createdAt?: string;
   routeStartLat?: number | null;
   routeStartLng?: number | null;
@@ -34,6 +35,14 @@ export type User = {
   leadId?: string | null;
   fieldProfile?: UserEmployeeFieldProfile | null;
   payrollProfile?: UserPayrollProfile | null;
+};
+
+export type DismissImpact = {
+  openTasks: number;
+  pendingCallQueueItems: number;
+  openConversations: number;
+  directReports: number;
+  warehouses: number;
 };
 
 export type CreateUserPayload = {
@@ -50,7 +59,6 @@ export type UpdateUserPayload = {
   fullName?: string | null;
   username?: string | null;
   password?: string;
-  isActive?: boolean;
   routeStartLat?: number | null;
   routeStartLng?: number | null;
   routeEndLat?: number | null;
@@ -93,6 +101,21 @@ export const usersApi = {
 
   updateRole: async (id: string, role: UserRole): Promise<User> => {
     const res = await apiHttp.patch<{ user: User }>(`/users/${id}/role`, { role });
+    return res.data.user;
+  },
+
+  dismissImpact: async (id: string): Promise<DismissImpact> => {
+    const res = await apiHttp.get<DismissImpact>(`/users/${id}/dismiss-impact`);
+    return res.data;
+  },
+
+  dismiss: async (id: string): Promise<User> => {
+    const res = await apiHttp.post<{ user: User }>(`/users/${id}/dismiss`);
+    return res.data.user;
+  },
+
+  restore: async (id: string): Promise<User> => {
+    const res = await apiHttp.post<{ user: User }>(`/users/${id}/restore`);
     return res.data.user;
   },
 

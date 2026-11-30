@@ -373,6 +373,9 @@ function PaymentsContent() {
   const urlSearch = searchParams.get("search") ?? "";
   const urlDateFrom = searchParams.get("dateFrom") ?? "";
   const urlDateTo = searchParams.get("dateTo") ?? "";
+  const urlOwnerId = searchParams.get("ownerId") ?? "";
+  const urlCurrency = searchParams.get("currency") ?? "";
+  const urlCreatedByUserId = searchParams.get("createdByUserId") ?? "";
   const [mode, setMode] = useState<"cash" | "fop">(() =>
     searchParams.get("mode") === "cash" ? "cash" : "fop",
   );
@@ -391,6 +394,13 @@ function PaymentsContent() {
   const [debouncedSearch, setDebouncedSearch] = useState(urlSearch);
   const [dateFrom, setDateFrom] = useState(urlDateFrom);
   const [dateTo, setDateTo] = useState(urlDateTo);
+  const [filterOwnerId, setFilterOwnerId] = useState(urlOwnerId);
+  const [filterCurrency, setFilterCurrency] = useState(urlCurrency);
+  const [filterCreatedByUserId, setFilterCreatedByUserId] = useState(urlCreatedByUserId);
+  const [filterUsers, setFilterUsers] = useState<
+    Array<{ id: string; fullName: string; role: string }>
+  >([]);
+  const [meId, setMeId] = useState<string | null>(null);
 
   const setBankAccountId = useCallback(
     (value: string) => {
@@ -518,10 +528,43 @@ function PaymentsContent() {
 
   useEffect(() => {
     apiHttp
-      .get<{ user?: { role?: string } }>("/auth/me")
-      .then((res) => setUserRole(res.data?.user?.role ?? null))
-      .catch(() => setUserRole(null));
+      .get<{ user?: { id?: string; role?: string } }>("/auth/me")
+      .then((res) => {
+        setUserRole(res.data?.user?.role ?? null);
+        setMeId(res.data?.user?.id ?? null);
+      })
+      .catch(() => {
+        setUserRole(null);
+        setMeId(null);
+      });
   }, []);
+
+  useEffect(() => {
+    if (userRole !== "ADMIN" && userRole !== "LEAD") {
+      setFilterUsers([]);
+      return;
+    }
+    apiHttp
+      .get<{ items?: Array<{ id: string; fullName?: string; email?: string; role?: string }> }>(
+        "/users",
+      )
+      .then((res) => {
+        const list = res.data?.items ?? [];
+        const options = list
+          .filter((u) => u.role === "MANAGER" || u.role === "LEAD" || u.role === "ADMIN")
+          .map((u) => ({
+            id: u.id,
+            role: u.role ?? "",
+            fullName:
+              u.id === meId && userRole === "LEAD"
+                ? `${u.fullName?.trim() || u.email || u.id} (${t.payments.myPortfolio})`
+                : u.fullName?.trim() || u.email || u.id,
+          }))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName, "uk"));
+        setFilterUsers(options);
+      })
+      .catch(() => setFilterUsers([]));
+  }, [userRole, meId]);
 
   useEffect(() => {
     apiHttp
@@ -590,6 +633,11 @@ function PaymentsContent() {
         if (q) params.set("q", q);
         if (dateFrom) params.set("dateFrom", dateFrom);
         if (dateTo) params.set("dateTo", dateTo);
+        if (mode === "cash") {
+          if (filterOwnerId) params.set("ownerId", filterOwnerId);
+          if (filterCurrency) params.set("currency", filterCurrency);
+          if (filterCreatedByUserId) params.set("createdByUserId", filterCreatedByUserId);
+        }
         const r = await apiHttp.get<{ items: PaymentItem[]; total: number }>(
           `/payments?${params.toString()}`,
         );
@@ -609,7 +657,16 @@ function PaymentsContent() {
         setPaymentsLoadingMore(false);
       }
     },
-    [bankAccountId, debouncedSearch, dateFrom, dateTo, mode],
+    [
+      bankAccountId,
+      debouncedSearch,
+      dateFrom,
+      dateTo,
+      mode,
+      filterOwnerId,
+      filterCurrency,
+      filterCreatedByUserId,
+    ],
   );
 
   const fetchUnmatchedSummary = useCallback(async () => {
@@ -845,6 +902,12 @@ function PaymentsContent() {
     const nextTo = searchParams.get("dateTo") ?? "";
     if (nextFrom !== dateFrom) setDateFrom(nextFrom);
     if (nextTo !== dateTo) setDateTo(nextTo);
+    const nextOwnerId = searchParams.get("ownerId") ?? "";
+    const nextCurrency = searchParams.get("currency") ?? "";
+    const nextCreatedBy = searchParams.get("createdByUserId") ?? "";
+    if (nextOwnerId !== filterOwnerId) setFilterOwnerId(nextOwnerId);
+    if (nextCurrency !== filterCurrency) setFilterCurrency(nextCurrency);
+    if (nextCreatedBy !== filterCreatedByUserId) setFilterCreatedByUserId(nextCreatedBy);
     const urlMode = searchParams.get("mode") === "cash" ? "cash" : "fop";
     if (urlMode !== mode) setMode(urlMode);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync when URL params change externally
@@ -859,14 +922,37 @@ function PaymentsContent() {
     else params.delete("dateFrom");
     if (dateTo) params.set("dateTo", dateTo);
     else params.delete("dateTo");
-    if (mode === "cash") params.set("mode", "cash");
-    else params.delete("mode");
+    if (mode === "cash") {
+      params.set("mode", "cash");
+      if (filterOwnerId) params.set("ownerId", filterOwnerId);
+      else params.delete("ownerId");
+      if (filterCurrency) params.set("currency", filterCurrency);
+      else params.delete("currency");
+      if (filterCreatedByUserId) params.set("createdByUserId", filterCreatedByUserId);
+      else params.delete("createdByUserId");
+    } else {
+      params.delete("mode");
+      params.delete("ownerId");
+      params.delete("currency");
+      params.delete("createdByUserId");
+    }
     if (/^\d+$/.test(trimmed)) params.delete("bankAccountId");
     const q = params.toString();
     const next = q ? `${pathname}?${q}` : pathname;
     const current = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
     if (next !== current) router.replace(next, { scroll: false });
-  }, [debouncedSearch, dateFrom, dateTo, mode, pathname, router, searchParams]);
+  }, [
+    debouncedSearch,
+    dateFrom,
+    dateTo,
+    mode,
+    filterOwnerId,
+    filterCurrency,
+    filterCreatedByUserId,
+    pathname,
+    router,
+    searchParams,
+  ]);
 
   useEffect(() => {
     if (mode === "cash" || (mode === "fop" && view === "payments")) {
@@ -906,13 +992,26 @@ function PaymentsContent() {
     setDateTo(range.to);
   }, []);
 
-  const hasActiveFilters = Boolean(dateFrom || dateTo || searchInput.trim());
+  const isLeadOrAdmin = userRole === "ADMIN" || userRole === "LEAD";
+  const managerFilterOptions = useMemo(
+    () => filterUsers.filter((u) => u.role === "MANAGER" || u.role === "LEAD"),
+    [filterUsers],
+  );
+  const hasActiveFilters = Boolean(
+    dateFrom ||
+      dateTo ||
+      searchInput.trim() ||
+      (mode === "cash" && (filterOwnerId || filterCurrency || filterCreatedByUserId)),
+  );
 
   const resetFilters = useCallback(() => {
     setDateFrom("");
     setDateTo("");
     setSearchInput("");
     setDebouncedSearch("");
+    setFilterOwnerId("");
+    setFilterCurrency("");
+    setFilterCreatedByUserId("");
   }, []);
 
   useEffect(() => {
@@ -1924,6 +2023,55 @@ function PaymentsContent() {
                   />
                 </label>
               </>
+            )}
+            {mode === "cash" && isLeadOrAdmin && managerFilterOptions.length > 0 && (
+              <label className="flex items-center gap-1.5 text-sm text-zinc-600">
+                <span className="whitespace-nowrap">{t.payments.filterManagerLabel}</span>
+                <select
+                  value={filterOwnerId}
+                  onChange={(e) => setFilterOwnerId(e.target.value)}
+                  className="rounded-md border border-zinc-300 px-2.5 py-1.5 text-sm focus:border-zinc-500 focus:outline-none"
+                >
+                  <option value="">{t.payments.filterAllManagers}</option>
+                  {managerFilterOptions.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.fullName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {mode === "cash" && (
+              <label className="flex items-center gap-1.5 text-sm text-zinc-600">
+                <span className="whitespace-nowrap">{t.payments.filterCurrencyLabel}</span>
+                <select
+                  value={filterCurrency}
+                  onChange={(e) => setFilterCurrency(e.target.value)}
+                  className="rounded-md border border-zinc-300 px-2.5 py-1.5 text-sm focus:border-zinc-500 focus:outline-none"
+                >
+                  <option value="">{t.payments.filterAllCurrencies}</option>
+                  <option value="UAH">UAH</option>
+                  <option value="USD">USD</option>
+                  <option value="EUR">EUR</option>
+                </select>
+              </label>
+            )}
+            {mode === "cash" && isLeadOrAdmin && filterUsers.length > 0 && (
+              <label className="flex items-center gap-1.5 text-sm text-zinc-600">
+                <span className="whitespace-nowrap">{t.payments.filterCreatedByLabel}</span>
+                <select
+                  value={filterCreatedByUserId}
+                  onChange={(e) => setFilterCreatedByUserId(e.target.value)}
+                  className="rounded-md border border-zinc-300 px-2.5 py-1.5 text-sm focus:border-zinc-500 focus:outline-none"
+                >
+                  <option value="">{t.payments.filterAllCreators}</option>
+                  {filterUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.fullName}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
             <input
               type="text"

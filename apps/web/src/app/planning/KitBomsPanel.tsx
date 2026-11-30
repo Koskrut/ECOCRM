@@ -429,23 +429,14 @@ export function KitBomsPanel({ onError }: { onError: (msg: string) => void }) {
     if (!row.bottleneckComponentId || row.suggestedFactoryQty <= 0) return;
     setActingId(row.kitProductId);
     try {
-      const orders = await planningApi.listFactoryOrders(10);
-      const newest = orders[0] ?? null;
-      if (newest?.status === "DRAFT") {
-        await planningApi.addFactoryLine(newest.id, {
-          partProductId: row.bottleneckComponentId,
-          qtyOrdered: row.suggestedFactoryQty,
-        });
-      } else {
-        await planningApi.createFactoryOrder({
-          lines: [
-            {
-              partProductId: row.bottleneckComponentId,
-              qtyOrdered: row.suggestedFactoryQty,
-            },
-          ],
-        });
-      }
+      await planningApi.appendFactoryLinesToDraft({
+        lines: [
+          {
+            partProductId: row.bottleneckComponentId,
+            qtyOrdered: row.suggestedFactoryQty,
+          },
+        ],
+      });
       await load();
     } catch (e) {
       onError(e instanceof Error ? e.message : t.errors.factory);

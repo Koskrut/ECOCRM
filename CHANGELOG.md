@@ -4,7 +4,25 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.262**.)_
+_(планируемые изменения после **0.2.263**.)_
+
+## [0.2.263] — 2026-11-30
+
+### Summary
+
+Патч **0.2.263**: **звільнення/відновлення** співробітників (`dismissedAt`), блокування inactive JWT/login + фільтри payments і append factory lines to draft.
+
+### Changed
+
+- **Users:** `User.dismissedAt`; dismiss/restore API (impact preview, last-admin guard); inactive не логіниться і відсікається в `JwtAuthGuard`; UI employees tree + modal.
+- **Payments:** list filters `ownerId` / `currency` / `createdByUserId` + UI на `/payments`.
+- **Planning:** `POST factory/orders/append-to-draft` — додає рядки в найновіший DRAFT або створює його (без дублікатів з UI).
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.263`**.
+- **Міграція:** `20261130120000_user_dismissed_at`.
+- Після deploy: `prisma migrate deploy`.
 
 ## [0.2.262] — 2026-11-27
 

@@ -367,6 +367,32 @@ export class FactoryOrderService {
   }
 
   /**
+   * Append lines to the newest DRAFT factory order, or create one if none exists.
+   * Prefer this over client-side "list then create" — avoids duplicate drafts from
+   * stale UI state / parallel clicks.
+   */
+  async appendLinesToDraft(
+    lines: Array<{ partProductId: string; qtyOrdered: number; dueAt?: string | null }>,
+    opts?: { note?: string; dueAt?: string },
+  ) {
+    if (!Array.isArray(lines) || lines.length === 0) {
+      throw new BadRequestException("lines array is required");
+    }
+    const draft = await this.prisma.factoryOrder.findFirst({
+      where: { status: FactoryOrderStatus.DRAFT },
+      orderBy: { orderedAt: "desc" },
+      select: { id: true },
+    });
+    if (!draft) {
+      return this.createFromRecommendations(lines, opts?.note, opts?.dueAt);
+    }
+    for (const line of lines) {
+      await this.addLine(draft.id, line);
+    }
+    return this.get(draft.id);
+  }
+
+  /**
    * Replace-semantics upsert for DRAFT: payload is the full set of lines.
    * Missing existing lines are deleted; new partProductIds are created.
    */

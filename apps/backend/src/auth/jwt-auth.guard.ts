@@ -5,12 +5,16 @@ import type { Request } from "express";
 import type { AuthUser, JwtPayload } from "./auth.types";
 import { verifyJwt } from "./jwt";
 import { IS_PUBLIC_KEY } from "./public.decorator";
+import { PrismaService } from "../prisma/prisma.service";
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector) {}
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly prisma: PrismaService,
+  ) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request & { user?: AuthUser }>();
     if (request.path?.startsWith("/store")) return true;
 
@@ -28,18 +32,32 @@ export class JwtAuthGuard implements CanActivate {
     if (type !== "Bearer" || !token)
       throw new UnauthorizedException("Invalid Authorization header");
 
+    let payload: JwtPayload;
     try {
-      const payload = verifyJwt<JwtPayload>(token, this.getJwtSecret());
-      request.user = {
-        id: payload.sub,
-        email: payload.email,
-        role: payload.role,
-        fullName: payload.fullName,
-      };
-      return true;
+      payload = verifyJwt<JwtPayload>(token, this.getJwtSecret());
     } catch {
       throw new UnauthorizedException("Invalid or expired token");
     }
+
+    if (!payload.sub) {
+      throw new UnauthorizedException("Invalid or expired token");
+    }
+
+    const row = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { isActive: true },
+    });
+    if (!row || !row.isActive) {
+      throw new UnauthorizedException("User is inactive or not found");
+    }
+
+    request.user = {
+      id: payload.sub,
+      email: payload.email,
+      role: payload.role,
+      fullName: payload.fullName,
+    };
+    return true;
   }
 
   private getJwtSecret(): string {

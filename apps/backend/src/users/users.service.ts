@@ -1,5 +1,11 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
-import { Prisma, UserRole } from "@prisma/client";
+import {
+  CallQueueItemStatus,
+  ConversationStatus,
+  Prisma,
+  TaskStatus,
+  UserRole,
+} from "@prisma/client";
 import type { AuthUser } from "../auth/auth.types";
 import { PrismaService } from "../prisma/prisma.service";
 import { SettingsService } from "../settings/settings.service";
@@ -9,6 +15,16 @@ import {
   usernameBaseFromEmail,
 } from "../auth/username.util";
 import { validatePersonalBonusTriplet } from "../payroll/payroll-accrual.util";
+
+const OPEN_TASK_STATUSES: TaskStatus[] = [TaskStatus.OPEN, TaskStatus.IN_PROGRESS];
+const OPEN_CONVERSATION_STATUSES: ConversationStatus[] = [
+  ConversationStatus.OPEN,
+  ConversationStatus.PENDING,
+];
+const ACTIVE_CALL_QUEUE_STATUSES: CallQueueItemStatus[] = [
+  CallQueueItemStatus.PENDING,
+  CallQueueItemStatus.CLAIMED,
+];
 
 @Injectable()
 export class UsersService {
@@ -168,9 +184,7 @@ export class UsersService {
       fullName: payload.fullName ?? undefined,
     };
 
-    if (payload.isActive !== undefined) {
-      data.isActive = payload.isActive;
-    }
+    // isActive is controlled only via dismiss/restore — ignore on PATCH.
 
     if (payload.username !== undefined) {
       if (payload.username === null || payload.username === "") {
@@ -372,6 +386,106 @@ export class UsersService {
     });
     await this.settings.syncOrgChartClearLeadSlotIfDemoted(id, r);
     return user;
+  }
+
+  async getDismissImpact(id: string) {
+    if (!id) throw new BadRequestException("id is required");
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true, isActive: true },
+    });
+    if (!user) throw new NotFoundException("User not found");
+
+    const [openTasks, pendingCallQueueItems, openConversations, directReports, warehouses] =
+      await Promise.all([
+        this.prisma.task.count({
+          where: { assigneeId: id, status: { in: OPEN_TASK_STATUSES } },
+        }),
+        this.prisma.callQueueItem.count({
+          where: { assigneeId: id, status: { in: ACTIVE_CALL_QUEUE_STATUSES } },
+        }),
+        this.prisma.conversation.count({
+          where: {
+            assignedToUserId: id,
+            status: { in: OPEN_CONVERSATION_STATUSES },
+          },
+        }),
+        this.prisma.user.count({ where: { leadId: id, isActive: true } }),
+        this.prisma.warehouse.count({ where: { responsibleUserId: id } }),
+      ]);
+
+    return {
+      openTasks,
+      pendingCallQueueItems,
+      openConversations,
+      directReports,
+      warehouses,
+    };
+  }
+
+  async dismissUser(id: string, actor: AuthUser | undefined) {
+    if (!id) throw new BadRequestException("id is required");
+    if (actor?.id === id) {
+      throw new BadRequestException("Cannot dismiss yourself");
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) throw new NotFoundException("User not found");
+    if (!user.isActive) throw new BadRequestException("User is already dismissed");
+
+    if (user.role === UserRole.ADMIN) {
+      const otherActiveAdmins = await this.prisma.user.count({
+        where: { role: UserRole.ADMIN, isActive: true, id: { not: id } },
+      });
+      if (otherActiveAdmins === 0) {
+        throw new BadRequestException("Cannot dismiss the last active administrator");
+      }
+    }
+
+    await this.settings.syncOrgChartRemoveUserFromAllSlots(id);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id },
+        data: { isActive: false, dismissedAt: new Date(), leadId: null },
+      });
+      await tx.user.updateMany({
+        where: { leadId: id },
+        data: { leadId: null },
+      });
+      await tx.warehouse.updateMany({
+        where: { responsibleUserId: id },
+        data: { responsibleUserId: null },
+      });
+      await tx.conversation.updateMany({
+        where: {
+          assignedToUserId: id,
+          status: { in: OPEN_CONVERSATION_STATUSES },
+        },
+        data: { assignedToUserId: null },
+      });
+      await tx.conversationCollaborator.deleteMany({
+        where: { userId: id },
+      });
+    });
+
+    return this.prisma.user.findUniqueOrThrow({
+      where: { id },
+      include: this.userListInclude,
+    });
+  }
+
+  async restoreUser(id: string) {
+    if (!id) throw new BadRequestException("id is required");
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) throw new NotFoundException("User not found");
+    if (user.isActive) throw new BadRequestException("User is already active");
+
+    return this.prisma.user.update({
+      where: { id },
+      data: { isActive: true, dismissedAt: null },
+      include: this.userListInclude,
+    });
   }
 
   async deleteUser(id: string) {

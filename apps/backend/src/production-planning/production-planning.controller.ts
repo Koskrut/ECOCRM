@@ -537,6 +537,26 @@ export class ProductionPlanningController {
     return this.factoryOrders.createFromRecommendations(body?.lines, body?.note, body?.dueAt);
   }
 
+  /** Add lines to newest DRAFT, or create a draft when none exists. */
+  @Post("factory/orders/append-to-draft")
+  @Roles(UserRole.ADMIN, UserRole.LEAD)
+  appendFactoryLinesToDraft(
+    @Body()
+    body: {
+      lines: Array<{ partProductId: string; qtyOrdered: number; dueAt?: string | null }>;
+      note?: string;
+      dueAt?: string;
+    },
+  ) {
+    if (!Array.isArray(body?.lines) || body.lines.length === 0) {
+      throw new BadRequestException("lines array is required");
+    }
+    return this.factoryOrders.appendLinesToDraft(body.lines, {
+      note: body.note,
+      dueAt: body.dueAt,
+    });
+  }
+
   @Get("factory/tracking")
   factoryTracking(@Query("overdueOnly") overdueOnly?: string) {
     return this.factoryOrders.getTracking(overdueOnly === "1" || overdueOnly === "true");
