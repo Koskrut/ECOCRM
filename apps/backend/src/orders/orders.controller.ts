@@ -168,9 +168,12 @@ export class OrdersController {
   @Get(":id/documents/invoice")
   async getInvoicePdf(
     @Param("id") id: string,
+    @Query("documentDate") documentDate: string | undefined,
     @Req() req: Request & { user?: AuthUser },
   ): Promise<StreamableFile> {
-    const buffer = await this.ordersDocuments.buildInvoicePdf(id, req.user);
+    const buffer = await this.ordersDocuments.buildInvoicePdf(id, req.user, {
+      documentDate: documentDate ?? null,
+    });
     return new StreamableFile(buffer, {
       type: "application/pdf",
       disposition: `attachment; filename="invoice-${id}.pdf"`,
@@ -180,9 +183,12 @@ export class OrdersController {
   @Get(":id/documents/waybill")
   async getWaybillPdf(
     @Param("id") id: string,
+    @Query("documentDate") documentDate: string | undefined,
     @Req() req: Request & { user?: AuthUser },
   ): Promise<StreamableFile> {
-    const buffer = await this.ordersDocuments.buildWaybillPdf(id, req.user);
+    const buffer = await this.ordersDocuments.buildWaybillPdf(id, req.user, {
+      documentDate: documentDate ?? null,
+    });
     return new StreamableFile(buffer, {
       type: "application/pdf",
       disposition: `attachment; filename="waybill-${id}.pdf"`,
@@ -204,7 +210,9 @@ export class OrdersController {
     @Req() req: Request & { user?: AuthUser },
   ) {
     if (!req.user) throw new BadRequestException("Unauthorized");
-    return this.ordersTelegramDocuments.sendDocument(id, dto.kind, dto.dest, req.user);
+    return this.ordersTelegramDocuments.sendDocument(id, dto.kind, dto.dest, req.user, {
+      documentDate: dto.documentDate ?? null,
+    });
   }
 
   @Get(":id")

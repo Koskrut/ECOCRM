@@ -49,13 +49,18 @@ export class OrdersTelegramDocumentsService {
     kind: OrderDocumentKind,
     dest: OrderDocumentTelegramDest,
     actor: AuthUser,
-    overrides?: { managerChatId?: string | null; clientChatId?: string | null },
+    overrides?: {
+      managerChatId?: string | null;
+      clientChatId?: string | null;
+      documentDate?: string | null;
+    },
   ): Promise<{ ok: true; dest: OrderDocumentTelegramDest; kind: OrderDocumentKind }> {
     const order = await this.orderDocuments.getOrderForDocument(orderId, actor);
+    const pdfOpts = { documentDate: overrides?.documentDate ?? null };
     const pdf =
       kind === "invoice"
-        ? await this.orderDocuments.buildInvoicePdfFromOrder(order)
-        : await this.orderDocuments.buildWaybillPdfFromOrder(order);
+        ? await this.orderDocuments.buildInvoicePdfFromOrder(order, pdfOpts)
+        : await this.orderDocuments.buildWaybillPdfFromOrder(order, pdfOpts);
 
     const label = kind === "invoice" ? "Рахунок" : "Видаткова накладна (РН)";
     const filename =

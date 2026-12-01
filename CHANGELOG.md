@@ -4,7 +4,23 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.264**.)_
+_(планируемые изменения после **0.2.265**.)_
+
+## [0.2.265] — 2026-12-01
+
+### Summary
+
+Патч **0.2.265**: print-only дата на invoice/waybill PDF (і при відправці в Telegram) без зміни 1C-полів замовлення.
+
+### Changed
+
+- **Order documents:** `documentDate` (YYYY-MM-DD) у download/Telegram send; `documentHeaderFromOrder` dateOverride; UI в OrderModal.
+- Поля `invoiceDate` / `waybillDate` на замовленні не мутуються.
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.265`**.
+- Нових Prisma-міграцій немає.
 
 ## [0.2.264] — 2026-11-30
 

@@ -160,15 +160,19 @@ export function sanitizeDocumentNumber(raw: string | null | undefined): string {
 /**
  * Numbers/dates for PDF header — only from Google Sheet / 1C push fields on Order.
  * Do NOT fall back to CRM orderNumber: 1C writes invoice/waybill numbers asynchronously.
+ * Optional `dateOverride` is print-only (PDF/Telegram) and never written back to the order.
  */
-export function documentHeaderFromOrder(order: {
-  orderNumber: string;
-  createdAt: Date | string | null;
-  invoiceNumber?: string | null;
-  invoiceDate?: Date | string | null;
-  waybillNumber?: string | null;
-  waybillDate?: Date | string | null;
-}): {
+export function documentHeaderFromOrder(
+  order: {
+    orderNumber: string;
+    createdAt: Date | string | null;
+    invoiceNumber?: string | null;
+    invoiceDate?: Date | string | null;
+    waybillNumber?: string | null;
+    waybillDate?: Date | string | null;
+  },
+  options?: { dateOverride?: Date | string | null },
+): {
   orderNumber: string;
   orderDate: string;
   invoiceNumber: string;
@@ -178,19 +182,36 @@ export function documentHeaderFromOrder(order: {
 } {
   const invoiceNumber = sanitizeDocumentNumber(order.invoiceNumber);
   const waybillNumber = sanitizeDocumentNumber(order.waybillNumber);
+  const override = options?.dateOverride ?? null;
   return {
     orderNumber: order.orderNumber,
     orderDate: formatUaDateLong(order.createdAt) || "—",
     invoiceNumber: invoiceNumber || "—",
-    // Date only from 1C when the matching document number exists.
+    // Date only when the matching document number exists; print override does not touch 1C fields.
     invoiceDate: invoiceNumber
-      ? formatUaDateLong(order.invoiceDate) || "—"
+      ? formatUaDateLong(override ?? order.invoiceDate) || "—"
       : "—",
     waybillNumber: waybillNumber || "—",
     waybillDate: waybillNumber
-      ? formatUaDateLong(order.waybillDate) || "—"
+      ? formatUaDateLong(override ?? order.waybillDate) || "—"
       : "—",
   };
+}
+
+/** Parse YYYY-MM-DD (or ISO) for print-only PDF date; invalid → null. */
+export function parseDocumentDateOverride(
+  raw: string | null | undefined,
+): Date | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const dayOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (dayOnly) {
+    const d = new Date(`${dayOnly[1]}-${dayOnly[2]}-${dayOnly[3]}T12:00:00.000Z`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 /** «12 жовтня 2026» */
@@ -383,24 +404,42 @@ export class OrdersDocumentsService {
     return Buffer.concat(chunks);
   }
 
-  async buildInvoicePdf(orderId: string, actor?: AuthUser): Promise<Buffer> {
+  async buildInvoicePdf(
+    orderId: string,
+    actor?: AuthUser,
+    options?: { documentDate?: string | null },
+  ): Promise<Buffer> {
     const order = await this.getOrderForDocument(orderId, actor);
     const payment = await this.buildInvoicePaymentBlock(order);
-    return this.renderPdf((doc) => this.drawInvoice(doc, order, payment));
+    const dateOverride = parseDocumentDateOverride(options?.documentDate);
+    return this.renderPdf((doc) => this.drawInvoice(doc, order, payment, dateOverride));
   }
 
-  async buildWaybillPdf(orderId: string, actor?: AuthUser): Promise<Buffer> {
+  async buildWaybillPdf(
+    orderId: string,
+    actor?: AuthUser,
+    options?: { documentDate?: string | null },
+  ): Promise<Buffer> {
     const order = await this.getOrderForDocument(orderId, actor);
-    return this.renderPdf((doc) => this.drawWaybill(doc, order));
+    const dateOverride = parseDocumentDateOverride(options?.documentDate);
+    return this.renderPdf((doc) => this.drawWaybill(doc, order, dateOverride));
   }
 
-  async buildInvoicePdfFromOrder(order: OrderForDocument): Promise<Buffer> {
+  async buildInvoicePdfFromOrder(
+    order: OrderForDocument,
+    options?: { documentDate?: string | null },
+  ): Promise<Buffer> {
     const payment = await this.buildInvoicePaymentBlock(order);
-    return this.renderPdf((doc) => this.drawInvoice(doc, order, payment));
+    const dateOverride = parseDocumentDateOverride(options?.documentDate);
+    return this.renderPdf((doc) => this.drawInvoice(doc, order, payment, dateOverride));
   }
 
-  async buildWaybillPdfFromOrder(order: OrderForDocument): Promise<Buffer> {
-    return this.renderPdf((doc) => this.drawWaybill(doc, order));
+  async buildWaybillPdfFromOrder(
+    order: OrderForDocument,
+    options?: { documentDate?: string | null },
+  ): Promise<Buffer> {
+    const dateOverride = parseDocumentDateOverride(options?.documentDate);
+    return this.renderPdf((doc) => this.drawWaybill(doc, order, dateOverride));
   }
 
   /**
@@ -500,6 +539,7 @@ export class OrdersDocumentsService {
     doc: PdfDoc,
     order: OrderForDocument,
     payment: InvoicePaymentBlock | null,
+    dateOverride?: Date | null,
   ) {
     const issued = applyReturnsToIssuedOrder(order);
     const fonts = this.registerFonts(doc);
@@ -507,7 +547,7 @@ export class OrdersDocumentsService {
     const seller = this.sellerLines(requisites, order.bankAccount?.iban ?? null);
     const meta = this.sellerMeta(requisites, order.bankAccount?.iban ?? null);
     const buyer = this.buyerLine(issued.contact, issued.company);
-    const header = documentHeaderFromOrder(issued);
+    const header = documentHeaderFromOrder(issued, { dateOverride });
 
     doc.fillColor("#000").strokeColor("#000");
     doc.font(fonts.regular).fontSize(7.5);
@@ -608,13 +648,13 @@ export class OrdersDocumentsService {
     doc.y = Math.max(top + qrSize, doc.y) + 4;
   }
 
-  private drawWaybill(doc: PdfDoc, order: OrderForDocument) {
+  private drawWaybill(doc: PdfDoc, order: OrderForDocument, dateOverride?: Date | null) {
     const issued = applyReturnsToIssuedOrder(order);
     const fonts = this.registerFonts(doc);
     const requisites = (issued.bankAccount?.documentRequisites as DocumentRequisites | null) ?? null;
     const seller = this.sellerLines(requisites, issued.bankAccount?.iban ?? null);
     const buyer = this.buyerLine(issued.contact, issued.company);
-    const header = documentHeaderFromOrder(issued);
+    const header = documentHeaderFromOrder(issued, { dateOverride });
 
     doc.fillColor("#000").strokeColor("#000");
     doc.font(fonts.bold).fontSize(12);

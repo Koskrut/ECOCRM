@@ -3681,6 +3681,7 @@ export const en = {
       documents1c: "1C documents",
       invoice: "Invoice:",
       waybill: "Waybill:",
+      documentDate: "Document date (PDF)",
       returnFormTitle: "Create return",
       returnItems: "Items to return",
       returnTtnLabel: "Return TTN",

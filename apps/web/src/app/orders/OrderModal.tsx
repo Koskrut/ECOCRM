@@ -786,6 +786,21 @@ type EditingField =
   | "discount"
   | "comment";
 
+function todayDateInputValue(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function orderDateInputValue(value: string | Date | null | undefined): string {
+  if (!value) return "";
+  const raw =
+    typeof value === "string" ? value : value instanceof Date ? value.toISOString() : String(value);
+  return raw.slice(0, 10);
+}
+
 export function OrderModal({
   apiBaseUrl,
   orderId,
@@ -853,6 +868,8 @@ export function OrderModal({
   const [forOrderDefaultBankId, setForOrderDefaultBankId] = useState<string | null>(null);
   const [documentsRequested, setDocumentsRequested] = useState<boolean>(false);
   const [paymentDueDate, setPaymentDueDate] = useState<string>("");
+  /** Print-only date for PDF/Telegram from the order burger; does not patch 1C fields. */
+  const [docPrintDate, setDocPrintDate] = useState<string>(todayDateInputValue);
   const [discountAmount, setDiscountAmount] = useState<number>(0);
   const [showDiscounts, setShowDiscounts] = useState(false);
   const [discountOptions, setDiscountOptions] = useState<number[]>([5, 10, 15, 20, 25, 30]);
@@ -1405,11 +1422,12 @@ export function OrderModal({
       const key = `${kind}:${dest}`;
       setTelegramDocsSending(key);
       try {
+        const documentDate = docPrintDate.trim() || undefined;
         const r = await fetch(`${apiBaseUrl}/orders/${orderId}/documents/send-telegram`, {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ kind, dest }),
+          body: JSON.stringify({ kind, dest, documentDate }),
         });
         if (!r.ok) {
           const body = (await r.json().catch(() => null)) as { message?: string | string[] } | null;
@@ -1432,7 +1450,7 @@ export function OrderModal({
         setTelegramDocsSending(null);
       }
     },
-    [apiBaseUrl, orderId, pushToast],
+    [apiBaseUrl, docPrintDate, orderId, pushToast],
   );
 
   /** Phase 3: PATCH /orders/:id/stage with toStage */
@@ -2271,7 +2289,19 @@ export function OrderModal({
         <div ref={returnsDocsMenuRef} className="relative">
           <button
             type="button"
-            onClick={() => setReturnsDocsMenuOpen((o) => !o)}
+            onClick={() => {
+              setReturnsDocsMenuOpen((o) => {
+                const next = !o;
+                if (next && order) {
+                  setDocPrintDate(
+                    orderDateInputValue(order.invoiceDate) ||
+                      orderDateInputValue(order.waybillDate) ||
+                      todayDateInputValue(),
+                  );
+                }
+                return next;
+              });
+            }}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 shadow-sm hover:bg-zinc-50"
             aria-expanded={returnsDocsMenuOpen}
             aria-haspopup="menu"
@@ -2303,9 +2333,18 @@ export function OrderModal({
                   <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-500">
                     Документи
                   </div>
+                  <label className="mb-1.5 block">
+                    <span className="mb-0.5 block text-[11px] text-zinc-500">{t.documentDate}</span>
+                    <input
+                      type="date"
+                      value={docPrintDate}
+                      onChange={(e) => setDocPrintDate(e.target.value)}
+                      className="w-full rounded border border-zinc-200 bg-white px-2 py-1.5 text-xs text-zinc-800 focus:border-zinc-400 focus:outline-none"
+                    />
+                  </label>
                   <div className="grid grid-cols-2 gap-1">
                     <a
-                      href={`/api/orders/${order.id}/documents/invoice`}
+                      href={`/api/orders/${order.id}/documents/invoice?documentDate=${encodeURIComponent(docPrintDate || todayDateInputValue())}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       role="menuitem"
@@ -2315,7 +2354,7 @@ export function OrderModal({
                       Рахунок PDF
                     </a>
                     <a
-                      href={`/api/orders/${order.id}/documents/waybill`}
+                      href={`/api/orders/${order.id}/documents/waybill?documentDate=${encodeURIComponent(docPrintDate || todayDateInputValue())}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       role="menuitem"

@@ -3698,6 +3698,7 @@ export const uk = {
       documents1c: "Документи 1С",
       invoice: "Рахунок:",
       waybill: "РН:",
+      documentDate: "Дата документа (PDF)",
       returnFormTitle: "Оформлення повернення",
       returnItems: "Позиції для повернення",
       returnTtnLabel: "ТТН повернення",

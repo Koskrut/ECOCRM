@@ -96,6 +96,22 @@ test("documentHeaderFromOrder uses Google Sheet / 1C fields on the order", () =>
   assert.match(header.waybillDate, /березня 2026/);
 });
 
+test("documentHeaderFromOrder print dateOverride does not require mutating order fields", () => {
+  const header = documentHeaderFromOrder(
+    {
+      orderNumber: "ORD-100",
+      createdAt: new Date("2026-03-15T10:00:00.000Z"),
+      invoiceNumber: "INV-1",
+      invoiceDate: new Date("2026-03-16T12:00:00.000Z"),
+      waybillNumber: "RN-1",
+      waybillDate: new Date("2026-03-17T12:00:00.000Z"),
+    },
+    { dateOverride: new Date("2026-01-05T12:00:00.000Z") },
+  );
+  assert.match(header.invoiceDate, /5 січня 2026/);
+  assert.match(header.waybillDate, /5 січня 2026/);
+});
+
 test("documentHeaderFromOrder cleans СУ/zeros and does not use orderNumber when missing", () => {
   const cleaned = documentHeaderFromOrder({
     orderNumber: "ORD-1",
