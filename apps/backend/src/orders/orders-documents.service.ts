@@ -269,6 +269,45 @@ export function invoiceAmountUah(order: {
   return null;
 }
 
+/** Kopecks printed in the «Сума» column. Same rounding as formatUaMoney. */
+export function lineSumKopecks(
+  lineTotal: number,
+  order: { currency: string; exchangeRate?: number | null },
+): number {
+  return Math.round(amountToUah(Number(lineTotal) || 0, order) * 100);
+}
+
+/** Sum of the «Сума» column: each line is rounded to kopecks first. */
+export function sumFormattedLineAmountsUah(
+  items: readonly { lineTotal?: number | null }[],
+  order: { currency: string; exchangeRate?: number | null },
+): number {
+  const kopecks = items.reduce((sum, item) => sum + lineSumKopecks(Number(item.lineTotal) || 0, order), 0);
+  return kopecks / 100;
+}
+
+/**
+ * UAH charged on the invoice QR and the payment request.
+ * Equals the printed «Разом»: the sum of remaining formatted lines.
+ * Null when that sum is ≤ 0 or a USD/EUR rate is missing.
+ */
+export function issuedDocumentAmountUah(order: {
+  currency: string;
+  exchangeRate?: number | null;
+  items: readonly { lineTotal?: number | null }[];
+}): number | null {
+  const cur = String(order.currency ?? "").toUpperCase();
+  if (cur === "USD" || cur === "EUR") {
+    const rate = order.exchangeRate != null ? Number(order.exchangeRate) : NaN;
+    if (!Number.isFinite(rate) || rate <= 0) return null;
+  } else if (cur !== "UAH" && cur !== "₴") {
+    return null;
+  }
+  const total = sumFormattedLineAmountsUah(order.items, order);
+  if (!(total > 0)) return null;
+  return total;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PdfDoc = any;
 type Fonts = { regular: string; bold: string };
@@ -450,7 +489,7 @@ export class OrdersDocumentsService {
     const issued = applyReturnsToIssuedOrder(order);
     const requisites = (issued.bankAccount?.documentRequisites as DocumentRequisites | null) ?? null;
     const meta = this.sellerMeta(requisites, issued.bankAccount?.iban ?? null);
-    const amountUah = invoiceAmountUah(issued);
+    const amountUah = issuedDocumentAmountUah(issued);
     if (!amountUah || !meta.iban || !meta.legalName || meta.legalName === "—" || !meta.edrpou) {
       return null;
     }
@@ -861,7 +900,7 @@ export class OrdersDocumentsService {
         lineTotal: item.lineTotal,
       });
       const priceUah = amountToUah(unitPrice, order);
-      const sumUah = amountToUah(Number(item.lineTotal) || 0, order);
+      const sumUah = lineSumKopecks(Number(item.lineTotal) || 0, order) / 100;
 
       doc.font(fonts.regular).fontSize(7.5);
       const nameH = doc.heightOfString(name, { width: TX[3] - TX[2] - 4 });
@@ -896,7 +935,7 @@ export class OrdersDocumentsService {
 
   private drawTotalsBlock(doc: PdfDoc, fonts: Fonts, order: OrderForDocument) {
     const totalQty = order.items.reduce((acc, item) => acc + (Number(item.qty) || 0), 0);
-    const totalUah = amountToUah(Number(order.totalAmount) || 0, order);
+    const totalUah = sumFormattedLineAmountsUah(order.items, order);
     const namesCount = order.items.length;
 
     const top = doc.y;

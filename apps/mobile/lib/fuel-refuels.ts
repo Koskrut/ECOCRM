@@ -7,6 +7,7 @@ export type FuelRefuelEntry = {
   fuelDayReportId: string;
   liters: number;
   amount: number;
+  pricePerLiter?: number | null;
   currency: string;
   receiptFileName: string;
   receiptMimeType: string;

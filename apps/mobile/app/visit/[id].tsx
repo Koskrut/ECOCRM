@@ -150,11 +150,13 @@ export default function VisitDetailScreen() {
       return;
     }
     setActionBusy(true);
+    const completedAt = new Date().toISOString();
     try {
       const gps = await gpsPayloadForRequest();
       const payload: Record<string, unknown> = {
         outcome,
         resultNote: resultNote.trim(),
+        completedAt,
         ...gps,
       };
       if (nextActionEnabled) {
@@ -209,6 +211,7 @@ export default function VisitDetailScreen() {
         const payload: Record<string, unknown> = {
           outcome,
           resultNote: resultNote.trim(),
+          completedAt,
           ...(gps ?? {}),
         };
         if (nextActionEnabled) {

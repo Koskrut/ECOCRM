@@ -15,4 +15,10 @@ describe("formatKyivDateKey", () => {
     assert.equal(utcDateKey, "2026-07-20");
     assert.equal(formatKyivDateKey(instant), "2026-07-21");
   });
+
+  it("00:30 Kyiv is still the Kyiv date when the UTC clock is the previous day", () => {
+    const instant = new Date("2026-11-02T22:30:00.000Z");
+    assert.equal(instant.toISOString().slice(0, 10), "2026-11-02");
+    assert.equal(formatKyivDateKey(instant), "2026-11-03");
+  });
 });

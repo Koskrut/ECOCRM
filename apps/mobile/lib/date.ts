@@ -8,6 +8,16 @@ export function formatKyivDateKey(d = new Date()): string {
   }).format(d);
 }
 
+/**
+ * Fuel day label from a calendar key. Does not shift a full ISO instant into the next Kyiv date.
+ * `2026-11-30` and `2026-11-30T22:00:00.000Z` are both 30.11.2026.
+ */
+export function formatFuelCalendarLabel(input: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(input.trim());
+  if (!match) return input;
+  return `${match[3]}.${match[2]}.${match[1]}`;
+}
+
 /** Local calendar YYYY-MM-DD (user timezone). */
 export function formatLocalDateKey(d = new Date()): string {
   const y = d.getFullYear();

@@ -45,6 +45,9 @@ export type FuelDayReport = {
     payoutConfirmedStopCount?: number;
     payoutPlanStopCount?: number;
     payoutReason?: string | null;
+    fuelPricePerLiter?: number | null;
+    fuelPriceSource?: "receipt" | "profile" | "none";
+    fuelPriceReceiptDate?: string | null;
   } | null;
 };
 
@@ -73,6 +76,7 @@ export type FuelRefuelEntry = {
   fuelDayReportId: string;
   liters: number;
   amount: number;
+  pricePerLiter?: number | null;
   currency: string;
   receiptFileName: string;
   receiptMimeType: string;
@@ -117,6 +121,9 @@ export type FuelRangeDay = {
   refuelCount?: number;
   refuelLitersTotal?: number;
   refuelAmountTotal?: number;
+  completedVisitCount?: number;
+  routableVisitCount?: number;
+  storedVisitCount?: number | null;
 };
 
 export type FuelRangeResponse = {
@@ -267,6 +274,17 @@ export const fieldFuelApi = {
       throw new Error(err.message ?? `Upload failed (${r.status})`);
     }
     return r.json() as Promise<{ item: FuelRefuelEntry }>;
+  },
+
+  deleteDay: async (
+    date: string,
+    ownerId?: string,
+    transferTo?: string,
+  ): Promise<{ ok: true }> => {
+    const res = await apiHttp.delete<{ ok: true }>("/field/fuel/day", {
+      params: { date, ...(ownerId ? { ownerId } : {}), ...(transferTo ? { transferTo } : {}) },
+    } as never);
+    return res.data;
   },
 
   deleteRefuel: async (id: string): Promise<{ ok: true }> => {

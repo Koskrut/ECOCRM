@@ -31,7 +31,7 @@ import { apiFetch } from "@/lib/api";
 import { manualCallingApi, type QueueItemResponse } from "@/lib/api/manual-calling";
 import { ordersApi, type OrderListItem } from "@/lib/api/orders";
 import { visitsApi } from "@/lib/api/visits";
-import { formatLocalDateKey, parseDateKey } from "@/lib/date";
+import { formatKyivDateKey, parseDateKey } from "@/lib/date";
 import { useTheme } from "@/lib/design/theme-context";
 import { t } from "@/lib/i18n";
 import type { RouteGeometryBundle } from "@/lib/route-map";
@@ -76,7 +76,7 @@ export default function TodayScreen() {
   const [routeKm, setRouteKm] = useState<number | null>(null);
   const [fuelLabel, setFuelLabel] = useState<string | null>(null);
 
-  const [dateKey, setDateKey] = useState(() => formatLocalDateKey());
+  const [dateKey, setDateKey] = useState(() => formatKyivDateKey());
   const [logAdHocOpen, setLogAdHocOpen] = useState(false);
 
   const {
@@ -94,7 +94,7 @@ export default function TodayScreen() {
   }, [items, isTeamLead, user?.id]);
 
   const isOwnDayView = !isTeamLead || viewOwnerId === user?.id;
-  const isToday = formatLocalDateKey() === dateKey;
+  const isToday = formatKyivDateKey() === dateKey;
   const shouldRemindStartShift =
     !!token && visitsEnabled && isToday && isOwnDayView && !activeShift && !shiftLoading && items.length > 0;
 
@@ -200,7 +200,7 @@ export default function TodayScreen() {
       {
         key: "visits",
         label: t("today.statVisits"),
-        value: `${progress.done}/${progress.total}`,
+        value: String(items.filter((v) => v.status === "DONE").length),
         icon: "calendar-outline",
         color: theme.colors.visit,
         bg: theme.colors.visitMuted,
@@ -251,6 +251,7 @@ export default function TodayScreen() {
     }
     return tiles;
   }, [
+    items,
     progress,
     callQueue.length,
     readyOrders.length,
@@ -294,7 +295,7 @@ export default function TodayScreen() {
           userName={user?.fullName}
           done={progress.done}
           total={progress.total}
-          dateLabel={formatLocalDateKey() !== dateKey ? parseDateKey(dateKey) : undefined}
+          dateLabel={parseDateKey(dateKey)}
           onAddVisit={() => router.push(`/visits/new?schedule=today&date=${dateKey}`)}
         />
 

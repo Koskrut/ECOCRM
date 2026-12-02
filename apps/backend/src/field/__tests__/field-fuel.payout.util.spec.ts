@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { isFrozenFuelStatus } from "../field-fuel-day";
 import {
   collectFuelGpsWarnings,
   confirmedPlanVisitIds,
   extraDoneVisitIds,
+  fuelWarningLightsTriangle,
   selectCompensationPayout,
+  type CompensationPayoutInput,
 } from "../field-fuel.payout.util";
 
 const plan8 = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
@@ -20,160 +23,213 @@ describe("confirmedPlanVisitIds / extraDoneVisitIds (informational)", () => {
   });
 });
 
-describe("selectCompensationPayout v2.2 full plan", () => {
-  it("WALK_TRANSIT → none", () => {
-    const r = selectCompensationPayout({
-      mobilityMode: "WALK_TRANSIT",
-      plannedKm: 119,
-      plannedDegraded: false,
-      plannedSource: "osrm",
-      visitRouteKm: 119,
-      planVisitIds: ["a"],
-      doneVisitIds: ["a"],
-    });
-    assert.equal(r.kind, "none");
-    assert.equal(r.compensationKm, null);
-    assert.equal(r.payoutReason, "none_non_vehicle_day");
-    assert.equal(r.ineligibleReason, "non_vehicle_day");
-  });
+function carDay(partial: Partial<CompensationPayoutInput>): CompensationPayoutInput {
+  return {
+    mobilityMode: "CAR",
+    plannedKm: null,
+    plannedDegraded: false,
+    plannedSource: "osrm",
+    visitRouteKm: null,
+    planVisitIds: [],
+    doneVisitIds: [],
+    hasTrackingEnabledShift: true,
+    filteredSampleCount: 200,
+    coverageRatio: 0.9,
+    snappedTrackDistanceKm: null,
+    ...partial,
+  };
+}
 
-  it("contradiction + valid plan → pay plannedKm, not none", () => {
-    const r = selectCompensationPayout({
-      mobilityMode: "CAR",
-      plannedKm: 34.8,
-      plannedDegraded: false,
-      plannedSource: "osrm",
-      visitRouteKm: 31,
-      planVisitIds: ["a", "b", "c"],
-      doneVisitIds: ["a", "b", "c"],
-      visitTrackContradiction: true,
-    });
-    assert.equal(r.kind, "planned");
-    assert.equal(r.compensationKm, 34.8);
-    assert.equal(r.payoutReason, "planned_osrm_full");
-  });
-
-  it("extras + visitRouteKm=1047 + plan 20.2 → pay 20.2, not 1047", () => {
-    const r = selectCompensationPayout({
-      mobilityMode: "CAR",
-      plannedKm: 20.2,
-      plannedDegraded: false,
-      plannedSource: "osrm",
-      visitRouteKm: 1047,
-      planVisitIds: ["p1", "p2"],
-      doneVisitIds: ["p1", "adhoc"],
-    });
-    assert.equal(r.kind, "planned");
-    assert.equal(r.compensationKm, 20.2);
-    assert.equal(r.payoutReason, "planned_osrm_full");
-  });
-
-  it("1 DONE from N stops → pay full plannedKm, not partialPlanKm", () => {
-    const r = selectCompensationPayout({
-      mobilityMode: "CAR",
-      plannedKm: 119,
-      plannedDegraded: false,
-      plannedSource: "osrm",
-      visitRouteKm: 40,
-      planVisitIds: plan8,
-      doneVisitIds: ["p1"],
-      partialPlanKm: 25,
-    });
-    assert.equal(r.kind, "planned");
-    assert.equal(r.compensationKm, 119);
-    assert.equal(r.payoutReason, "planned_osrm_full");
-  });
-
-  it("0 DONE + valid plan → pay plannedKm", () => {
-    const r = selectCompensationPayout({
-      mobilityMode: "CAR",
-      plannedKm: 80,
-      plannedDegraded: false,
-      plannedSource: "osrm",
-      visitRouteKm: null,
-      planVisitIds: plan8,
-      doneVisitIds: [],
-    });
-    assert.equal(r.kind, "planned");
-    assert.equal(r.compensationKm, 80);
-    assert.equal(r.payoutReason, "planned_osrm_full");
-  });
-
-  it("no plan + visit route → fact_visits", () => {
-    const r = selectCompensationPayout({
-      mobilityMode: "CAR",
-      plannedKm: null,
-      plannedDegraded: false,
-      plannedSource: "none",
-      visitRouteKm: 26.5,
-      planVisitIds: [],
-      doneVisitIds: ["a", "b"],
-    });
-    assert.equal(r.kind, "fact_visits");
-    assert.equal(r.compensationKm, 26.5);
-    assert.equal(r.payoutReason, "fact_visits_no_plan");
-  });
-
-  it("GPS kind is never selected", () => {
-    const cases = [
-      selectCompensationPayout({
-        mobilityMode: "CAR",
-        plannedKm: 50,
-        plannedDegraded: false,
-        plannedSource: "osrm",
-        visitRouteKm: 10,
+describe("selectCompensationPayout gps primary", () => {
+  it("WALK_TRANSIT → none even with a whole track", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        mobilityMode: "WALK_TRANSIT",
+        plannedKm: 119,
+        visitRouteKm: 119,
+        snappedTrackDistanceKm: 40,
         planVisitIds: ["a"],
         doneVisitIds: ["a"],
       }),
-      selectCompensationPayout({
-        mobilityMode: "CAR",
-        plannedKm: null,
-        plannedDegraded: false,
-        plannedSource: "none",
-        visitRouteKm: 10,
-        planVisitIds: [],
-        doneVisitIds: ["a"],
-      }),
-      selectCompensationPayout({
-        mobilityMode: "CAR",
-        plannedKm: null,
-        plannedDegraded: false,
-        plannedSource: "none",
-        visitRouteKm: null,
-        planVisitIds: [],
-        doneVisitIds: [],
-      }),
-    ];
-    for (const r of cases) {
-      assert.notEqual((r.kind as string), "fact_gps");
-      assert.ok(r.kind === "planned" || r.kind === "fact_visits" || r.kind === "none");
-    }
+    );
+    assert.equal(r.kind, "none");
+    assert.equal(r.compensationKm, null);
+    assert.equal(r.payoutReason, "none_non_vehicle_day");
   });
 
-  it("fallback / degraded plan falls back to fact_visits", () => {
-    const fallback = selectCompensationPayout({
-      mobilityMode: "CAR",
-      plannedKm: 119,
-      plannedDegraded: false,
-      plannedSource: "fallback",
-      visitRouteKm: 26.5,
-      planVisitIds: ["v1"],
-      doneVisitIds: ["v1"],
-    });
-    assert.equal(fallback.kind, "fact_visits");
-    assert.equal(fallback.compensationKm, 26.5);
+  it("Бояркова 02.11: whole 18.1 km track, not the 68.5 plan, with 0 visits", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        plannedKm: 68.5,
+        snappedTrackDistanceKm: 18.1,
+        visitRouteKm: null,
+        doneVisitIds: [],
+      }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 18.1);
+    assert.equal(r.payoutReason, "fact_gps_whole_track");
+    assert.notEqual(r.compensationKm, 68.5);
+  });
 
-    const degraded = selectCompensationPayout({
-      mobilityMode: "CAR",
-      plannedKm: 5289,
-      plannedDegraded: true,
-      plannedSource: "osrm",
-      visitRouteKm: 20,
-      planVisitIds: ["v1"],
-      doneVisitIds: ["v1"],
-    });
-    assert.equal(degraded.kind, "fact_visits");
-    assert.equal(degraded.compensationKm, 20);
+  it("Бояркова 24.11: holey 3.5 km track keeps the ~80 km visit road", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        plannedKm: 90,
+        snappedTrackDistanceKm: 3.5,
+        visitRouteKm: 80,
+        coverageRatio: 0.4,
+      }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 80);
+    assert.equal(r.payoutReason, "fact_visits_holey_track:gps_low_coverage");
+    assert.ok(r.warnings.includes("gps_low_coverage"));
+    assert.notEqual(r.compensationKm, 0);
+    assert.notEqual(r.compensationKm, 3.5);
+  });
+
+  it("Бояркова 27.11: whole 86.8 km track with 0 visits is paid", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        plannedKm: 40,
+        snappedTrackDistanceKm: 86.8,
+        visitRouteKm: null,
+        coverageRatio: 0.85,
+        doneVisitIds: [],
+      }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 86.8);
+    assert.equal(r.payoutReason, "fact_gps_whole_track");
+  });
+
+  it("Бояркова 27.11: low coverage or a collapsed loop does not pay 86.8", () => {
+    const low = selectCompensationPayout(
+      carDay({
+        snappedTrackDistanceKm: 86.8,
+        visitRouteKm: 4.2,
+        coverageRatio: 0.5,
+      }),
+    );
+    assert.equal(low.kind, "fact_visits");
+    assert.equal(low.compensationKm, 4.2);
+    assert.match(low.payoutReason, /^fact_visits_holey_track:/);
+
+    const loop = selectCompensationPayout(
+      carDay({
+        snappedTrackDistanceKm: 86.8,
+        visitRouteKm: 4.2,
+        coverageRatio: 0.95,
+        snapFailureReason: "gps_snap_loop_collapse",
+      }),
+    );
+    assert.equal(loop.compensationKm, 4.2);
+    assert.equal(loop.payoutReason, "fact_visits_holey_track:gps_snap_loop_collapse");
+  });
+
+  it("Расходчикова 06.11: whole 20 km track, not the 123 km plan", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        plannedKm: 123,
+        snappedTrackDistanceKm: 20,
+        visitRouteKm: null,
+      }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 20);
+    assert.notEqual(r.compensationKm, 123);
+  });
+
+  it("Расходчикова 10.11: whole 81 km track, not the 272 km plan", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        plannedKm: 272,
+        snappedTrackDistanceKm: 81,
+        visitRouteKm: 70,
+        planVisitIds: plan8,
+        doneVisitIds: plan8,
+      }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 81);
+    assert.notEqual(r.compensationKm, 272);
+  });
+
+  it("Бандура month shape: whole days sum to the track, not the plan", () => {
+    const days = [
+      { snapped: 400, plan: 520 },
+      { snapped: 300, plan: 410 },
+      { snapped: 321, plan: 390 },
+    ];
+    const paid = days.reduce(
+      (sum, day) =>
+        sum +
+        (selectCompensationPayout(
+          carDay({ plannedKm: day.plan, snappedTrackDistanceKm: day.snapped, visitRouteKm: day.snapped }),
+        ).compensationKm ?? 0),
+      0,
+    );
+    assert.equal(paid, 1021);
+    assert.notEqual(
+      paid,
+      days.reduce((sum, day) => sum + day.plan, 0),
+    );
+  });
+
+  it("a day with no points and no track gets no kilometres", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        plannedKm: 55,
+        hasTrackingEnabledShift: false,
+        filteredSampleCount: 0,
+        snappedTrackDistanceKm: null,
+        visitRouteKm: null,
+        coverageRatio: null,
+      }),
+    );
+    assert.equal(r.kind, "none");
+    assert.equal(r.compensationKm, null);
+    assert.ok(r.warnings.includes("compensation_review_required"));
+  });
+
+  it("a valid plan is not compensationKm", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        plannedKm: 119,
+        plannedSource: "osrm",
+        visitRouteKm: 26.5,
+        snappedTrackDistanceKm: null,
+        hasTrackingEnabledShift: false,
+        planVisitIds: ["v1"],
+        doneVisitIds: ["v1"],
+      }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 26.5);
+    assert.notEqual(r.payoutReason, "planned_osrm_full");
+  });
+
+  it("paying the visit road does not light the table triangle by itself", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        snappedTrackDistanceKm: 3.5,
+        visitRouteKm: 80,
+        coverageRatio: 0.4,
+      }),
+    );
+    assert.ok(r.warnings.length > 0);
+    assert.equal(r.warnings.every((code) => !fuelWarningLightsTriangle(code)), true);
+  });
+});
+
+describe("frozen fuel rows keep their kilometres", () => {
+  it("SUBMITTED, APPROVED and PAID are not policy-recalculated", () => {
+    for (const status of ["SUBMITTED", "APPROVED", "PAID"]) {
+      assert.equal(isFrozenFuelStatus(status), true);
+    }
+    assert.equal(isFrozenFuelStatus("DRAFT"), false);
+    assert.equal(isFrozenFuelStatus("REJECTED"), false);
   });
 });
 

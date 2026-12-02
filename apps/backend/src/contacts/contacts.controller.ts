@@ -12,6 +12,9 @@ import {
 } from "@nestjs/common";
 import type { Request } from "express";
 import type { AuthUser } from "../auth/auth.types";
+import { IntegrationPortsService } from "../integration-ports/integration-ports.service";
+import { ModuleIds } from "../modules/module-ids";
+import { RequireModule } from "../modules/gating/require-module.decorator";
 import { ContactsService } from "./contacts.service";
 import type {
   ContactCardAnalyticsRange,
@@ -40,6 +43,7 @@ export class ContactsController {
   constructor(
     private readonly contactsService: ContactsService,
     private readonly contactsWorkQueue: ContactsWorkQueueService,
+    private readonly integrations: IntegrationPortsService,
   ) {}
 
   // CREATE
@@ -367,6 +371,18 @@ export class ContactsController {
     @Req() req: Request & { user?: AuthUser },
   ) {
     return this.contactsService.resetStorePassword(id, req.user);
+  }
+
+  /**
+   * Manual push of contact to Google Sheet tab «contacts» (1C counterparty create).
+   * Same edit access as PATCH contact + Google Sheet module required.
+   */
+  @Post(":id/send-to-sheet")
+  @RequireModule(ModuleIds.GoogleSheet)
+  async sendToSheet(@Param("id") id: string, @Req() req: Request & { user?: AuthUser }) {
+    await this.contactsService.getById(id, req.user);
+    await this.integrations.sendContactToSheet(id);
+    return { ok: true };
   }
 
   @Patch(":id/next-action")

@@ -156,6 +156,9 @@ export function ContactModal({
   const openOrder = onOpenOrder ?? setOrderId;
   const openReturn = onOpenReturn ?? setReturnId;
   const [creatingOrder, setCreatingOrder] = useState(false);
+  const [sendingTo1C, setSendingTo1C] = useState(false);
+  const [sendTo1CSuccess, setSendTo1CSuccess] = useState<string | null>(null);
+  const [awaitingExternalCode, setAwaitingExternalCode] = useState(false);
   const [ordersReloadKey, setOrdersReloadKey] = useState(0);
   const mergedOrdersReloadKey = ordersReloadKey + (externalOrdersReloadKey ?? 0);
 
@@ -187,6 +190,8 @@ export function ContactModal({
   const { status: modulesStatus, effective: moduleEffective } = useModules();
   const financeModuleEnabled =
     modulesStatus === "ready" && moduleEffective(ModuleIds.Finance);
+  const googleSheetModuleEnabled =
+    modulesStatus === "ready" && moduleEffective(ModuleIds.GoogleSheet);
 
   useEffect(() => {
     if (!financeModuleEnabled && leftTab === "finance") {
@@ -328,6 +333,7 @@ export function ContactModal({
             : null,
         );
         setExternalCode((data.externalCode ?? "") as string);
+        if (data.externalCode) setAwaitingExternalCode(false);
         setDocumentDisplayName((data.documentDisplayName ?? "") as string);
         setRegion((data.region ?? "") as string);
         setClientType((data.clientType ?? "") as string);
@@ -432,7 +438,9 @@ export function ContactModal({
         if (!nextId) setSelectedCompany(null);
       }
       if (payload.externalCode !== undefined) {
-        setExternalCode((payload.externalCode as string | null) ?? "");
+        const nextCode = (payload.externalCode as string | null) ?? "";
+        setExternalCode(nextCode);
+        if (nextCode.trim()) setAwaitingExternalCode(false);
       }
       if (payload.documentDisplayName !== undefined) {
         setDocumentDisplayName((payload.documentDisplayName as string | null) ?? "");
@@ -720,6 +728,29 @@ export function ContactModal({
     }
   }, [effectiveContactId]);
 
+  const sendContactTo1C = useCallback(async () => {
+    if (isCreate || !effectiveContactId) return;
+    const existingCode = (externalCode || contact?.externalCode || "").trim();
+    if (existingCode) {
+      if (!window.confirm(strings.contacts.actions.sendTo1CConfirmResend)) return;
+    }
+    setSendingTo1C(true);
+    setErr(null);
+    setSendTo1CSuccess(null);
+    try {
+      await apiHttp.post(`/contacts/${effectiveContactId}/send-to-sheet`);
+      setSendTo1CSuccess(strings.contacts.actions.sendTo1CSuccess);
+      if (!existingCode) setAwaitingExternalCode(true);
+    } catch (e: unknown) {
+      const msg =
+        (e as { message?: string })?.message ??
+        (e instanceof Error ? e.message : "Не вдалося передати контакт у 1С");
+      setErr(msg);
+    } finally {
+      setSendingTo1C(false);
+    }
+  }, [isCreate, effectiveContactId, externalCode, contact?.externalCode]);
+
   const resetStorePassword = useCallback(async () => {
     setResetPasswordError(null);
     setResetPasswordResult(null);
@@ -865,12 +896,15 @@ export function ContactModal({
     badges: badgesFromSummary(cardSummary.data),
     onOpenCompany,
     creatingOrder,
+    sendingTo1C,
+    canSendTo1C: googleSheetModuleEnabled,
     queueingDialer,
     resetPasswordLoading,
     canEnqueueDialer:
       effectiveRole === "MANAGER" || effectiveRole === "ADMIN" || effectiveRole === "LEAD",
     canDelete: effectiveRole === "ADMIN",
     onCreateOrder: () => void openMainOrderModal(),
+    onSendTo1C: () => void sendContactTo1C(),
     onCreateTask: () => setLeftTab("activity"),
     onScheduleVisit: () => {
       setLeftTab("overview");
@@ -901,28 +935,38 @@ export function ContactModal({
   const cardT = strings.contacts.card;
 
   const tabsUnderHeader = (
-    <div className="flex gap-1 overflow-x-auto py-2 whitespace-nowrap">
-      {(
-        [
-          "overview",
-          "activity",
-          "orders",
-          ...(financeModuleEnabled ? (["finance"] as const) : []),
-          "delivery",
-          "profile",
-        ] as const
-      ).map((tab) => (
-        <button
-          key={tab}
-          type="button"
-          onClick={() => setLeftTab(tab)}
-          className={`shrink-0 rounded px-2 py-1.5 text-sm font-medium ${
-            leftTab === tab ? "bg-accent-gradient text-white" : "text-zinc-600 hover:bg-zinc-100"
-          }`}
-        >
-          {cardT.tabs[tab]}
-        </button>
-      ))}
+    <div className="space-y-2 py-2">
+      {sendTo1CSuccess && leftTab !== "overview" ? (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          {sendTo1CSuccess}
+        </div>
+      ) : null}
+      {err && leftTab !== "overview" && !isCreate ? (
+        <div className="rounded-md border border-red-100 bg-red-50 p-3 text-sm text-red-700">{err}</div>
+      ) : null}
+      <div className="flex gap-1 overflow-x-auto whitespace-nowrap">
+        {(
+          [
+            "overview",
+            "activity",
+            "orders",
+            ...(financeModuleEnabled ? (["finance"] as const) : []),
+            "delivery",
+            "profile",
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setLeftTab(tab)}
+            className={`shrink-0 rounded px-2 py-1.5 text-sm font-medium ${
+              leftTab === tab ? "bg-accent-gradient text-white" : "text-zinc-600 hover:bg-zinc-100"
+            }`}
+          >
+            {cardT.tabs[tab]}
+          </button>
+        ))}
+      </div>
     </div>
   );
 
@@ -931,6 +975,11 @@ export function ContactModal({
       {justSavedBanner ? (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
           {strings.contacts.create.saved}
+        </div>
+      ) : null}
+      {sendTo1CSuccess ? (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          {sendTo1CSuccess}
         </div>
       ) : null}
       {err ? (
@@ -1153,6 +1202,7 @@ export function ContactModal({
         isCreate={isCreate}
         saving={saving}
         isAdmin={effectiveRole === "ADMIN"}
+        awaitingExternalCode={awaitingExternalCode && !(contact?.externalCode ?? externalCode).trim()}
         onPatch={patchContact}
         onRegisterCancel={registerCancel}
       />

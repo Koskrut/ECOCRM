@@ -13,9 +13,10 @@ import { join, dirname } from "path";
 import { randomUUID } from "crypto";
 import type { Response } from "express";
 import type { AuthUser } from "../auth/auth.types";
-import { isKyivYmdAfterToday } from "../crm-timezone";
+import { isKyivYmdAfterToday, kyivCalendarDayYmd, kyivDayBounds } from "../crm-timezone";
 import { PrismaService } from "../prisma/prisma.service";
 import { assertCanAccessOwner } from "../visits/visits-owner-scope";
+import { receiptPricePerLiter } from "./field-fuel.estimate";
 import type { FuelRefuelEntryDto, FuelRefuelTotals } from "./field-fuel-refuels.types";
 import { FieldFuelService } from "./field-fuel.service";
 
@@ -73,10 +74,11 @@ export class FieldFuelRefuelsService {
     return {
       id: row.id,
       ownerId: row.ownerId,
-      date: row.date.toISOString().slice(0, 10),
+      date: kyivCalendarDayYmd(row.date),
       fuelDayReportId: row.fuelDayReportId,
       liters: Number(row.liters),
       amount: Number(row.amount),
+      pricePerLiter: receiptPricePerLiter(Number(row.amount), Number(row.liters)),
       currency: row.currency,
       receiptFileName: row.receiptFileName,
       receiptMimeType: row.receiptMimeType,
@@ -137,10 +139,15 @@ export class FieldFuelRefuelsService {
   ): Promise<{ items: FuelRefuelEntryDto[]; totals: FuelRefuelTotals }> {
     if (!actor) throw new BadRequestException("User is required");
     const ownerId = await this.fuel.resolveOwnerId(actor, ownerIdOverride);
-    const date = this.parseUtcDay(dateStr);
-
+    let from: Date;
+    let to: Date;
+    try {
+      ({ from, to } = kyivDayBounds(dateStr));
+    } catch {
+      throw new BadRequestException("Invalid date");
+    }
     const rows = await this.prisma.fuelRefuelEntry.findMany({
-      where: { ownerId, date },
+      where: { ownerId, date: { gte: from, lte: to } },
       orderBy: { createdAt: "asc" },
     });
 
@@ -221,12 +228,13 @@ export class FieldFuelRefuelsService {
       throw new BadRequestException("Receipt photo exceeds 5 MB limit");
     }
 
-    const day = await this.fuel.getOrCreateDay(actor, dateStr, ownerId);
+    const day = await this.fuel.getOrCreateDay(actor, dateStr, ownerId, { createIfMissing: true });
     this.assertCanModifyReport(day.report.compensationStatus);
 
     const date = this.parseUtcDay(dateStr);
+    const { from: shiftFrom, to: shiftTo } = kyivDayBounds(dateStr);
     const dayShift = await this.prisma.fieldShift.findFirst({
-      where: { ownerId, date },
+      where: { ownerId, date: { gte: shiftFrom, lte: shiftTo } },
       orderBy: { startedAt: "desc" },
       select: { mobilityMode: true },
     });
@@ -237,7 +245,7 @@ export class FieldFuelRefuelsService {
     }
 
     const existingCount = await this.prisma.fuelRefuelEntry.count({
-      where: { ownerId, date },
+      where: { ownerId, date: { gte: shiftFrom, lte: shiftTo } },
     });
     if (existingCount >= MAX_REFUELS_PER_DAY) {
       throw new BadRequestException(`Maximum ${MAX_REFUELS_PER_DAY} refuels per day`);
@@ -273,6 +281,7 @@ export class FieldFuelRefuelsService {
       createdId = row.id;
 
       await rename(tempPath, finalPath);
+      await this.fuel.refreshEditablePricesFromReceipt(ownerId, kyivCalendarDayYmd(date));
       return this.serialize(row);
     } catch (e) {
       await unlink(tempPath).catch(() => undefined);
@@ -301,10 +310,12 @@ export class FieldFuelRefuelsService {
     this.assertCanModifyReport(row.fuelDayReport.compensationStatus);
 
     const filePath = this.absolutePath(row.receiptStorageKey);
+    const receiptYmd = kyivCalendarDayYmd(row.date);
     await this.prisma.fuelRefuelEntry.delete({ where: { id } });
     if (existsSync(filePath)) {
       await unlink(filePath).catch(() => undefined);
     }
+    await this.fuel.refreshEditablePricesFromReceipt(row.ownerId, receiptYmd);
     return { ok: true };
   }
 

@@ -116,6 +116,7 @@ export class VisitsController {
       lastName: string;
       outcome: string;
       resultNote: string;
+      completedAt?: string;
       lat?: number;
       lng?: number;
       accuracyM?: number;
@@ -132,6 +133,7 @@ export class VisitsController {
         lastName: body.lastName,
         outcome: body.outcome,
         resultNote: body.resultNote,
+        completedAt: typeof body.completedAt === "string" ? body.completedAt : undefined,
       },
       req.user,
       extractVisitGpsFromBody(body as unknown as Record<string, unknown>),
@@ -161,6 +163,7 @@ export class VisitsController {
       resultNote: string;
       nextActionAt?: string;
       nextActionNote?: string;
+      completedAt?: string;
       lat?: number;
       lng?: number;
       accuracyM?: number;
@@ -182,6 +185,7 @@ export class VisitsController {
         resultNote: body.resultNote,
         nextActionAt: nextActionAt ?? undefined,
         nextActionNote: body.nextActionNote ?? undefined,
+        completedAt: typeof body.completedAt === "string" ? body.completedAt : undefined,
       },
       req.user,
       extractVisitGpsFromBody(bodyRecord),

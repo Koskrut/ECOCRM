@@ -4,7 +4,34 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.265**.)_
+_(планируемые изменения после **0.2.266**.)_
+
+## [0.2.266] — 2026-12-02
+
+### Summary
+
+Патч **0.2.266**: ручна передача контакту в 1С через Google Sheet; fuel day = Europe/Kyiv calendar day (+ merge-міграція); invoice/waybill «Разом»/QR = сума рядків «Сума».
+
+### Added
+
+- **Google Sheet → contacts:** `GoogleSheetSendContactService` (`type: "contact"`) + `POST /contacts/:id/send-to-sheet` (права як у редагування + `@RequireModule int.google_sheet`).
+- **Payload → колонки вкладки:** `date | contactId | name | region | responsibleFullName | externalCode(null)`; `name` = `documentDisplayName` або `"lastName firstName"`.
+- **Inbound код 1С:** `POST /integrations/google-sheet/contact-code` (`webhookSecretIn`) → `Contact.externalCode` (ідемпотентно; чужий код не перезаписує без `force`).
+- **UI:** ContactModal → «Дії» → «Передати в 1С»; confirm при існуючому коді; банер успіху / помилки; «Очікує код 1С» до inbound.
+- **BFF / sidecar:** `POST /api/contacts/[id]/send-to-sheet`; regex proxy `/contacts/:id/send-to-sheet` + `GoogleSheetSidecarRoutesModule` у `google-sheet-main`.
+- **Fuel:** `DELETE /field/fuel/day` (admin delete/transfer day); Kyiv calendar helpers у `crm-timezone` / `field-fuel-day`.
+
+### Changed
+
+- **Fuel day key:** `FuelDayReport` / `FieldShift` / `FuelRefuelEntry` — канонічний ключ `YYYY-MM-DDT00:00:00.000Z` дня Europe/Kyiv; візит у день за `startsAt`, інакше `completedAt`; GPS-primary payout; frozen SUBMITTED/APPROVED/PAID не перераховуються; зміна `fuelPricePerLiter` → recalc.
+- **Visits / mobile / web fuel:** day lists і complete з опційним `completedAt`; fuel UI під Kyiv calendar day.
+- **Order documents:** printed «Разом», QR і payment request = сума вже округлених рядків «Сума» (`issuedDocumentAmountUah`); `returnAdjustmentAmount` з поточних `lineTotal` counting returns (у т.ч. repriced після close).
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.266`**.
+- **Міграція:** `20261202120000_fuel_kyiv_calendar_day` (merge дублів FuelDayReport по Kyiv day; normalize FieldShift/FuelRefuelEntry dates). Після deploy: `prisma migrate deploy`.
+- Google Sheet: ті самі `webhookUrl` + `webhookSecretOut` / `webhookSecretIn`; Apps Script — `type:"contact"` → вкладка `contacts` (6 колонок) → webhook `contact-code`.
 
 ## [0.2.265] — 2026-12-01
 

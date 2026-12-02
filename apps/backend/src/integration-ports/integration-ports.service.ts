@@ -13,6 +13,10 @@ export type OrderSheetExporterPort = {
   sendOrderToSheet(orderId: string, options: OrderSheetExportOptions): Promise<unknown>;
 };
 
+export type ContactSheetExporterPort = {
+  sendContactToSheet(contactId: string): Promise<unknown>;
+};
+
 export type OfficeToolsOrderSenderPort = {
   isActive(): Promise<boolean>;
   sendOrder(orderId: string, options: OrderSheetExportOptions): Promise<unknown>;
@@ -78,6 +82,7 @@ export type ClientBalancePort = {
 export class IntegrationPortsService {
   private orderPaymentsReader: OrderPaymentsReaderPort | null = null;
   private orderSheetExporter: OrderSheetExporterPort | null = null;
+  private contactSheetExporter: ContactSheetExporterPort | null = null;
   private officeToolsOrderSender: OfficeToolsOrderSenderPort | null = null;
   private orderFinance: OrderFinancePort | null = null;
   private clientBalance: ClientBalancePort | null = null;
@@ -92,6 +97,10 @@ export class IntegrationPortsService {
 
   registerOrderSheetExporter(port: OrderSheetExporterPort): void {
     this.orderSheetExporter = port;
+  }
+
+  registerContactSheetExporter(port: ContactSheetExporterPort): void {
+    this.contactSheetExporter = port;
   }
 
   registerOfficeToolsOrderSender(port: OfficeToolsOrderSenderPort): void {
@@ -135,6 +144,13 @@ export class IntegrationPortsService {
       throw new ServiceUnavailableException("Google Sheet integration is not available");
     }
     return this.orderSheetExporter.sendOrderToSheet(orderId, options);
+  }
+
+  async sendContactToSheet(contactId: string): Promise<unknown> {
+    if (!this.contactSheetExporter) {
+      throw new ServiceUnavailableException("Google Sheet integration is not available");
+    }
+    return this.contactSheetExporter.sendContactToSheet(contactId);
   }
 
   async recalcOrderFinance(orderId: string): Promise<void> {

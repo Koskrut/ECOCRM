@@ -12,7 +12,10 @@ import {
   formatUaMoney,
   formatUaQty,
   invoiceAmountUah,
+  issuedDocumentAmountUah,
+  lineSumKopecks,
   OrdersDocumentsService,
+  sumFormattedLineAmountsUah,
   sanitizeDocumentNumber,
 } from "../orders-documents.service";
 
@@ -233,6 +236,19 @@ test("invoice payment amount excludes a received return", async () => {
   assert.equal(block!.amountUah, 200);
 });
 
+test("printed total is the sum of already rounded line sums, not the rounded raw total", () => {
+  const order = { currency: "USD", exchangeRate: 45.5 };
+  const lines = [{ lineTotal: 0.01 }, { lineTotal: 0.01 }];
+  const columnKopecks = lines.map((line) => lineSumKopecks(line.lineTotal, order));
+  const together = sumFormattedLineAmountsUah(lines, order);
+  assert.equal(together, columnKopecks.reduce((sum, kop) => sum + kop, 0) / 100);
+  const rawRounded = Math.round(amountToUah(0.02, order) * 100) / 100;
+  assert.notEqual(together, rawRounded);
+  assert.equal(formatUaMoney(together), "0,92");
+  assert.equal(formatUaMoney(columnKopecks[0]! / 100), "0,46");
+  assert.equal(issuedDocumentAmountUah({ ...order, items: lines }), together);
+});
+
 test("invoice pay link is recreated when the pending amount ignores the return", async () => {
   const prisma = {
     paymentRequest: {
@@ -258,12 +274,33 @@ test("invoice pay link is recreated when the pending amount ignores the return",
   };
   const service = new OrdersDocumentsService(prisma as any, paymentRequests as any, settings as any);
   const block = await service.buildInvoicePaymentBlock(
-    sampleOrder({ totalAmount: 1500.5, returnAdjustmentAmount: 500.5, returns: [] }) as any,
+    sampleOrder({
+      totalAmount: 1500.5,
+      returnAdjustmentAmount: 500.5,
+      items: [
+        {
+          id: "i1",
+          qty: 2,
+          price: 750.25,
+          lineTotal: 1500.5,
+          productNameSnapshot: "Товар українською",
+          product: { id: "p1", sku: "MG-AR-PMA", name: "Товар українською", unit: "шт" },
+        },
+      ],
+      returns: [
+        {
+          status: "CLOSED",
+          reason: "CUSTOMER_CHANGE",
+          outboundWaivedAt: null,
+          items: [{ orderItemId: "i1", qtyReturned: 1 }],
+        },
+      ],
+    }) as any,
   );
   assert.ok(block);
-  assert.equal(block!.amountUah, 1000);
+  assert.equal(block!.amountUah, 750.25);
   assert.equal(block!.payUrl, "https://crm.example.com/pay/net-tok");
-  assert.deepEqual(created, [1000]);
+  assert.deepEqual(created, [750.25]);
 });
 
 test("buildInvoicePaymentBlock prefers short CRM /pay/ URL when configured", async () => {

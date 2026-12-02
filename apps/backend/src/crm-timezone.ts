@@ -66,6 +66,54 @@ export function instantToKyivYmd(instant: Date): string {
   return DateTime.fromJSDate(instant).setZone(CRM_TIME_ZONE).toISODate()!;
 }
 
+const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Europe/Kyiv calendar YYYY-MM-DD.
+ * A date-only string is that calendar day. An instant is bucketed in Europe/Kyiv.
+ * FuelDayReport, FieldShift and FuelRefuelEntry all use this day — never a raw UTC date slice.
+ */
+export function kyivCalendarDayYmd(input: string | Date): string {
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    if (YMD_RE.test(trimmed)) {
+      kyivDayBounds(trimmed);
+      return trimmed;
+    }
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new Error("Invalid date");
+    }
+    return instantToKyivYmd(parsed);
+  }
+  if (Number.isNaN(input.getTime())) {
+    throw new Error("Invalid date");
+  }
+  return instantToKyivYmd(input);
+}
+
+/**
+ * Canonical storage instant for one Kyiv calendar day: `YYYY-MM-DDT00:00:00.000Z`.
+ * Uniqueness of a fuel day / shift day is (ownerId, this instant).
+ */
+export function kyivCalendarDayKey(input: string | Date): Date {
+  const ymd = kyivCalendarDayYmd(input);
+  return new Date(`${ymd}T00:00:00.000Z`);
+}
+
+/**
+ * Calendar key printed in fuel UI. The first `YYYY-MM-DD` is the day label.
+ * A full instant is not shifted into the next Kyiv date (`…T22:00:00.000Z` stays that UTC day).
+ */
+export function fuelCalendarLabelYmd(input: string): string {
+  const ymd = input.trim().slice(0, 10);
+  if (!YMD_RE.test(ymd)) {
+    throw new Error("Invalid date");
+  }
+  kyivDayBounds(ymd);
+  return ymd;
+}
+
 /** Wall time in Kyiv → absolute Date (UTC instant). */
 export function kyivWallToUtc(
   year: number,

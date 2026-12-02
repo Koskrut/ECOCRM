@@ -86,6 +86,9 @@ export default function FuelProfileScreen() {
           onChangeText={setPrice}
           keyboardType="decimal-pad"
         />
+        <Text style={[theme.typography.caption, { color: theme.colors.textMuted, marginTop: 4 }]}>
+          {t("fuel.priceFallbackHint")}
+        </Text>
 
         <View style={[styles.row, { marginVertical: theme.spacing.md }]}>
           <Text style={theme.typography.body}>{t("fuel.personalCar")}</Text>

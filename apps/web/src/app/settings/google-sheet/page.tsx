@@ -98,7 +98,8 @@ export default function GoogleSheetSettingsPage() {
             <div>
               <label className="block text-sm font-medium text-zinc-700">URL webhook таблиці</label>
               <p className="mt-0.5 text-xs text-zinc-500">
-                URL розгорнутого Apps Script (Web App), куди CRM відправляє дані замовлення.
+                URL розгорнутого Apps Script (Web App), куди CRM відправляє замовлення та контакти
+                (type: &quot;contact&quot;).
               </p>
               <input
                 type="url"
@@ -130,7 +131,8 @@ export default function GoogleSheetSettingsPage() {
               </label>
               <p className="mt-0.5 text-xs text-zinc-500">
                 Заголовок X-Webhook-Secret при виклику POST
-                /integrations/google-sheet/order-documents.
+                /integrations/google-sheet/order-documents та
+                /integrations/google-sheet/contact-code.
               </p>
               <input
                 type="password"

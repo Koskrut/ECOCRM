@@ -16,6 +16,7 @@ type Props = {
   isCreate: boolean;
   saving: boolean;
   isAdmin: boolean;
+  awaitingExternalCode?: boolean;
   onPatch: (payload: Record<string, unknown>) => Promise<void>;
   onRegisterCancel: (cancel: (() => void) | null) => void;
 };
@@ -26,6 +27,7 @@ export function ContactProfileTab({
   isCreate,
   saving,
   isAdmin,
+  awaitingExternalCode = false,
   onPatch,
   onRegisterCancel,
 }: Props) {
@@ -47,6 +49,9 @@ export function ContactProfileTab({
               onSave={async (next) => onPatch({ externalCode: next?.trim() || null })}
               onRegisterCancel={onRegisterCancel}
             />
+            {awaitingExternalCode && !(contact.externalCode ?? "").trim() ? (
+              <p className="text-xs text-amber-700">{strings.contacts.actions.sendTo1CAwaitingCode}</p>
+            ) : null}
             <InlineEditableField
               label={t.documentDisplayName}
               value={contact.documentDisplayName ?? ""}

@@ -267,7 +267,13 @@ export const visitsApi = {
 
   complete: async (
     id: string,
-    body: { outcome: string; resultNote: string; nextActionAt?: string; nextActionNote?: string },
+    body: {
+      outcome: string;
+      resultNote: string;
+      completedAt?: string;
+      nextActionAt?: string;
+      nextActionNote?: string;
+    },
   ): Promise<Visit> => {
     const res = await apiHttp.post<Visit>(`/visits/${id}/complete`, body);
     return res.data;

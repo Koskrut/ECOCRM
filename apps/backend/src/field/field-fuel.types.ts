@@ -20,7 +20,7 @@ export type FuelRouteAnchorsSnapshot = {
 
 export type TrackMetricsSource = "track" | "track_fallback" | "none";
 
-/** Payout source for compensationKm. fact_gps is legacy (pre policy v2); never written by v2. */
+/** Payout source for compensationKm. planned is a legacy snapshot; new rows are fact_gps or fact_visits. */
 export type FuelCompensationFactKind = "planned" | "fact_gps" | "fact_visits" | "none";
 
 export type FuelCalculationSnapshot = {
@@ -30,7 +30,7 @@ export type FuelCalculationSnapshot = {
   factMetricsSource: string | null;
   factVisitsMetricsSource?: string | null;
   factGpsMetricsSource?: string | null;
-  /** planned | fact_visits | none (legacy fact_gps may exist on old snapshots). */
+  /** fact_gps | fact_visits | none. planned remains on rows saved before GPS payout. */
   compensationFactKind?: FuelCompensationFactKind;
   /** Policy id, e.g. plan_primary_gps_display. */
   payoutPolicy?: string;
@@ -68,6 +68,13 @@ export type FuelCalculationSnapshot = {
   warnings?: string[];
   /** Planned km kept for display but marked unreliable. */
   plannedKmDegraded?: boolean;
+  /** Completed visits that have coordinates and can affect kilometres. */
+  routableVisitCount?: number;
+  /** UAH/L used for this day's estimate. Receipt price, else the profile fallback. */
+  fuelPricePerLiter?: number | null;
+  fuelPriceSource?: "receipt" | "profile" | "none";
+  /** Kyiv day of the receipt whose price applies, when source is receipt. */
+  fuelPriceReceiptDate?: string | null;
 };
 
 export function resolveTrackMetricsSource(

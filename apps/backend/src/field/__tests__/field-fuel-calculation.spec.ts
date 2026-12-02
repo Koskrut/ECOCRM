@@ -9,7 +9,14 @@ import {
 } from "../../visits/route-routing.util";
 import { haversineDistanceM } from "../../visits/visit-gps.verification";
 import { sanitizeGpsTrack } from "../gps-sample-filter";
-import { estimateFuelFromKm } from "../field-fuel.estimate";
+import {
+  estimateFuelFromKm,
+  fuelPriceChanged,
+  litersWeightedFuelPrice,
+  receiptPricePerLiter,
+  selectFuelDayPrice,
+} from "../field-fuel.estimate";
+import { isFrozenFuelStatus } from "../field-fuel-day";
 
 function pickCompensationFactKind(
   factGps: {
@@ -247,6 +254,55 @@ describe("Hrybovska-like soft GPS payout", () => {
       visitRouteDistanceKm: null,
     });
     assert.equal(selection.kind, "fact_gps");
+  });
+});
+
+describe("fuel price follows the latest receipt, not a monthly average", () => {
+  const receipts = [
+    { id: "a", dateYmd: "2026-11-02", amount: 92.9, liters: 1, createdAt: "2026-11-02T08:00:00.000Z" },
+    { id: "b", dateYmd: "2026-11-10", amount: 90.9, liters: 1, createdAt: "2026-11-10T08:00:00.000Z" },
+    { id: "c", dateYmd: "2026-11-20", amount: 86.9, liters: 1, createdAt: "2026-11-20T08:00:00.000Z" },
+  ];
+
+  it("keeps each receipt's own amount/liters", () => {
+    assert.equal(receiptPricePerLiter(2999.15, 34.12), 2999.15 / 34.12);
+    assert.equal(receiptPricePerLiter(92.9, 1), 92.9);
+  });
+
+  it("uses 92.90, then 90.9, then 86.9, and the profile only before the first receipt", () => {
+    assert.equal(selectFuelDayPrice("2026-11-01", receipts, 91).pricePerLiter, 91);
+    assert.equal(selectFuelDayPrice("2026-11-01", receipts, 91).source, "profile");
+    assert.equal(selectFuelDayPrice("2026-11-02", receipts, 91).pricePerLiter, 92.9);
+    assert.equal(selectFuelDayPrice("2026-11-09", receipts, 91).pricePerLiter, 92.9);
+    assert.equal(selectFuelDayPrice("2026-11-10", receipts, 91).pricePerLiter, 90.9);
+    assert.equal(selectFuelDayPrice("2026-11-19", receipts, 91).pricePerLiter, 90.9);
+    assert.equal(selectFuelDayPrice("2026-11-20", receipts, 91).pricePerLiter, 86.9);
+    assert.equal(selectFuelDayPrice("2026-12-01", receipts, 91).pricePerLiter, 86.9);
+    const averaged = litersWeightedFuelPrice(receipts);
+    assert.ok(averaged != null);
+    assert.notEqual(selectFuelDayPrice("2026-11-09", receipts, 91).pricePerLiter, averaged);
+    assert.notEqual(selectFuelDayPrice("2026-12-01", receipts, 91).pricePerLiter, averaged);
+  });
+
+  it("two receipts on one day keep the later receipt, not their average", () => {
+    const sameDay = [
+      { id: "early", dateYmd: "2026-11-02", amount: 100, liters: 1, createdAt: "2026-11-02T08:00:00.000Z" },
+      { id: "late", dateYmd: "2026-11-02", amount: 80, liters: 1, createdAt: "2026-11-02T18:00:00.000Z" },
+    ];
+    assert.equal(selectFuelDayPrice("2026-11-02", sameDay, 91).pricePerLiter, 80);
+  });
+
+  it("a submitted day is not repriced when the receipt price changes", () => {
+    const next = selectFuelDayPrice("2026-11-09", receipts, 91);
+    const changed = fuelPriceChanged(
+      { fuelPricePerLiter: 91, fuelPriceSource: "profile" },
+      next,
+    );
+    assert.equal(changed, true);
+    assert.equal(isFrozenFuelStatus("SUBMITTED"), true);
+    assert.equal(isFrozenFuelStatus("APPROVED"), true);
+    assert.equal(isFrozenFuelStatus("PAID"), true);
+    assert.equal(isFrozenFuelStatus("DRAFT"), false);
   });
 });
 

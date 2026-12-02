@@ -57,7 +57,7 @@ import {
 } from "./route-plan-confirm.util";
 import { resolveSingleOwnerId } from "./visits-owner-scope";
 import { gpsTrackPathDistanceKm } from "../field/gps-sample-filter";
-import { kyivDayBounds } from "../crm-timezone";
+import { kyivCalendarDayYmd, kyivDayBounds } from "../crm-timezone";
 
 export type RoutePlanScopeOpts = {
   /** @deprecated Ignored — legacy Google traffic flag. */
@@ -427,14 +427,14 @@ export class RoutePlansService {
     const { dayStart, dayEnd } = this.kyivVisitWindowFromStr(dateStr);
     const date = this.parseDate(dateStr);
 
-    // Fuel fact: Kyiv day by completedAt (startsAt fallback only when completedAt missing).
+    // Fuel fact: Kyiv day of startsAt, otherwise the real completion.
     const done = await this.prisma.visit.findMany({
       where: {
         ownerId,
         status: "DONE",
         OR: [
-          { completedAt: { gte: dayStart, lte: dayEnd } },
-          { completedAt: null, startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: null, completedAt: { gte: dayStart, lte: dayEnd } },
         ],
       },
       select: {
@@ -479,7 +479,7 @@ export class RoutePlansService {
   }
 
   private calendarDateStr(date: Date): string {
-    return date.toISOString().slice(0, 10);
+    return kyivCalendarDayYmd(date);
   }
 
   private kyivVisitWindow(date: Date): { dayStart: Date; dayEnd: Date } {
@@ -1460,8 +1460,8 @@ export class RoutePlansService {
         ownerId,
         status: "DONE",
         OR: [
-          { completedAt: { gte: dayStart, lte: dayEnd } },
-          { completedAt: null, startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: null, completedAt: { gte: dayStart, lte: dayEnd } },
         ],
       },
       select: {
@@ -1510,8 +1510,8 @@ export class RoutePlansService {
         ownerId,
         status: "DONE",
         OR: [
-          { completedAt: { gte: dayStart, lte: dayEnd } },
-          { completedAt: null, startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: null, completedAt: { gte: dayStart, lte: dayEnd } },
         ],
       },
       select: {
@@ -1539,8 +1539,8 @@ export class RoutePlansService {
         ownerId,
         status: "DONE",
         OR: [
-          { completedAt: { gte: dayStart, lte: dayEnd } },
-          { completedAt: null, startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: null, completedAt: { gte: dayStart, lte: dayEnd } },
         ],
       },
       select: {
@@ -1808,7 +1808,10 @@ export class RoutePlansService {
       where: {
         ownerId,
         status: "DONE",
-        completedAt: { gte: dayStart, lte: dayEnd },
+        OR: [
+          { startsAt: { gte: dayStart, lte: dayEnd } },
+          { startsAt: null, completedAt: { gte: dayStart, lte: dayEnd } },
+        ],
       },
       orderBy: { completedAt: "desc" },
       select: { completedAt: true },
@@ -2200,6 +2203,13 @@ export class RoutePlansService {
       visitRouteKm: factVisits.distanceKm,
       planVisitIds,
       doneVisitIds,
+      hasTrackingEnabledShift: factGps.quality.hasTrackingEnabledShift ?? false,
+      filteredSampleCount: factGps.quality.sampleCount,
+      coverageRatio: factGps.quality.coverageRatio,
+      snappedTrackDistanceKm: factGps.quality.snappedDistanceKm ?? factGps.distanceKm,
+      snapFailureReason,
+      lastSampleAt: factGps.quality.lastSampleAt ?? null,
+      lastDoneVisitCompletedAt: factGps.quality.lastDoneVisitCompletedAt ?? null,
     });
 
     const gpsWarnings = collectFuelGpsWarnings({

@@ -1,6 +1,6 @@
 import { FieldLocationSampleSource, FieldShiftStatus, type Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
-import { instantToKyivYmd } from "../crm-timezone";
+import { kyivCalendarDayKey } from "../crm-timezone";
 import {
   classifyUaFieldCoords,
   filterGpsSampleRelative,
@@ -61,7 +61,7 @@ export async function dualWriteCompleteGpsToActiveShift(
   }
 
   const dayInstant = opts.dayRef ?? opts.clientRecordedAt;
-  const dateKey = new Date(`${instantToKyivYmd(dayInstant)}T00:00:00.000Z`);
+  const dateKey = kyivCalendarDayKey(dayInstant);
   const shift = await prisma.fieldShift.findFirst({
     where: {
       ownerId: opts.ownerId,

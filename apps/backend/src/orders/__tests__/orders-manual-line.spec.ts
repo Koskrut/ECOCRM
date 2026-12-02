@@ -44,6 +44,9 @@ describe("OrdersService.addManualLine", () => {
           return args.data;
         },
       },
+      orderReturn: {
+        findMany: async () => [],
+      },
     } as unknown as PrismaSvc;
 
     const svc = new OrdersService(

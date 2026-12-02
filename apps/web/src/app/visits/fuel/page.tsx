@@ -30,6 +30,25 @@ const GPS_LABELS: Record<string, string> = {
   NO_FIX: "Немає GPS",
 };
 
+/** A holey GPS track explains the visit-road payout. It is not, by itself, a row to review. */
+const HOLE_WARNING = new Set([
+  "gps_low_coverage",
+  "gps_low_coverage_partial_payout",
+  "gps_ended_before_last_visit",
+  "gps_ended_early_partial_payout",
+  "insufficient_gps_samples",
+  "gps_snap_loop_collapse",
+  "gps_implausibly_short_vs_visits",
+  "gps_implausibly_long_vs_visits",
+  "no_tracking_shift",
+  "track_too_short",
+  "gps_track_too_short",
+  "gps_track_unavailable",
+  "gps_track_degraded",
+  "gps_track_ineligible",
+  "gps_partial_coverage",
+]);
+
 function warningText(code: string): string | null {
   const w = strings.visitsFuelPage.warnings;
   if (code in w) {
@@ -38,6 +57,12 @@ function warningText(code: string): string | null {
   if (code.startsWith("visit_no_coordinates:")) return w.visit_no_coordinates;
   if (code.startsWith("visit_gps_review:")) return w.visit_gps_review;
   return null;
+}
+
+/** Calendar key, not a timezone-shifted instant. `2026-11-30T22:00:00.000Z` stays 30.11. */
+function formatFuelCalendarDay(input: string, fmt: string): string {
+  const ymd = input.slice(0, 10);
+  return DateTime.fromISO(ymd, { zone: CRM_TIME_ZONE }).toFormat(fmt, { locale: "uk" });
 }
 
 function monthKeyFromYmd(ymd: string): string {
@@ -85,7 +110,7 @@ function ProfileBar({
 }) {
   const price =
     profile.fuelPricePerLiter != null ? Number(profile.fuelPricePerLiter) : null;
-  // Price is manager-set for compensation ₴ estimate only — never auto-filled from receipts.
+  // Fallback price for days before the first receipt. Receipts keep their own amount/liters.
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm">
       <div className="text-zinc-700">
@@ -96,7 +121,7 @@ function ProfileBar({
           <>
             <span className="text-zinc-400"> · </span>
             {price.toLocaleString("uk-UA")} грн/л{" "}
-            <span className="text-zinc-400">(оцінка компенсації)</span>
+            <span className="text-zinc-400">(запасна, поки немає чека)</span>
           </>
         ) : (
           <>
@@ -173,6 +198,7 @@ function DayDetailPanel({
   const [mobilityMode, setMobilityMode] = useState<"CAR" | "WALK_TRANSIT">("CAR");
   const [mobilityNote, setMobilityNote] = useState("");
   const [savingMobility, setSavingMobility] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const canReview = reviewerRole === "ADMIN" || reviewerRole === "LEAD";
 
   const load = useCallback(async () => {
@@ -248,6 +274,21 @@ function DayDetailPanel({
     }
   };
 
+  const removeDay = async () => {
+    if (!window.confirm(strings.visitsFuelPage.deleteDayConfirm)) return;
+    setDeleting(true);
+    setErr(null);
+    try {
+      await fieldFuelApi.deleteDay(date, ownerId);
+      onRefreshMonth();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Помилка");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const review = async (status: "APPROVED" | "REJECTED") => {
     if (!ownerId) return;
     setReviewing(true);
@@ -271,6 +312,9 @@ function DayDetailPanel({
     !isWalkTransit;
   const canEditMobility =
     canReview && ownerId && r?.compensationStatus !== "PAID";
+  const canDeleteDay =
+    (r?.compensationStatus === "DRAFT" || r?.compensationStatus === "REJECTED") &&
+    (!ownerId || canReview);
   const warnings = (data?.warnings ?? [])
     .map(warningText)
     .filter((x): x is string => Boolean(x));
@@ -279,9 +323,7 @@ function DayDetailPanel({
     <div className="rounded-xl border border-emerald-200 bg-emerald-50/30 p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold text-zinc-900">
-          {DateTime.fromISO(date).setZone(CRM_TIME_ZONE).toFormat("d MMMM yyyy", {
-            locale: "uk",
-          })}
+          {formatFuelCalendarDay(date, "d MMMM yyyy")}
         </h2>
         <div className="flex gap-2">
           <button
@@ -317,6 +359,15 @@ function DayDetailPanel({
                 Відхилити
               </button>
             </>
+          ) : null}
+          {canDeleteDay ? (
+            <button
+              type="button"
+              onClick={() => void removeDay()}
+              disabled={deleting || loading}
+              className="rounded-md border border-red-200 bg-white px-3 py-1.5 text-sm font-medium text-red-700 disabled:opacity-50">
+              {strings.visitsFuelPage.deleteDay}
+            </button>
           ) : null}
           <button
             type="button"
@@ -418,7 +469,8 @@ function DayDetailPanel({
           <section className="mb-4 rounded-xl border border-zinc-200 bg-white p-4">
             <h3 className="text-sm font-semibold text-zinc-900">A. Компенсація (км)</h3>
             <p className="mt-1 text-xs text-zinc-500">
-              Оцінка за пробіг особистого авто (км × л/100км × ціна в профілі). Не сума чеків.
+              Оцінка за пробіг: км × л/100км × ціна останнього чека на цей день. До першого чека —
+              запасна ціна профілю. Не сума чеків і не середня за місяць.
             </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 p-3">
@@ -503,8 +555,21 @@ function DayDetailPanel({
                 <div className="text-sm text-emerald-800">
                   {fuelStatusLabel(r?.compensationStatus ?? "DRAFT")}
                 </div>
+                {r?.calculationSnapshot?.fuelPricePerLiter != null ? (
+                  <div className="mt-1 text-xs text-emerald-800">
+                    {r.calculationSnapshot.fuelPriceSource === "profile"
+                      ? "Запасна ціна профілю: "
+                      : "Ціна чека: "}
+                    {Number(r.calculationSnapshot.fuelPricePerLiter).toLocaleString("uk-UA", {
+                      maximumFractionDigits: 2,
+                    })}{" "}
+                    грн/л
+                  </div>
+                ) : null}
                 {r?.amountEstimated == null && r?.compensationKm != null ? (
-                  <div className="mt-1 text-xs text-amber-800">Вкажіть ціну в профілі для оцінки ₴</div>
+                  <div className="mt-1 text-xs text-amber-800">
+                    Немає ціни: додайте чек або запасну ціну в профілі
+                  </div>
                 ) : null}
               </div>
             </div>
@@ -640,12 +705,15 @@ function ProfileModal({
             />
           </div>
           <div>
-            <label className="text-xs font-medium text-zinc-600">Ціна, грн/л</label>
+            <label className="text-xs font-medium text-zinc-600">Запасна ціна, грн/л</label>
             <input
               value={price}
               onChange={(e) => setPrice(e.target.value)}
               className="mt-1 w-full rounded border border-zinc-200 px-2 py-1.5"
             />
+            <p className="mt-1 text-xs text-zinc-500">
+              Лише для днів до першого чека. Чек свою ціну в профіль не записує.
+            </p>
           </div>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />
@@ -758,6 +826,18 @@ function VisitsFuelPageContent() {
   useEffect(() => {
     void loadRange();
   }, [loadRange]);
+
+  const removeFuelDay = async (date: string) => {
+    if (!window.confirm(strings.visitsFuelPage.deleteDayConfirm)) return;
+    setErr(null);
+    try {
+      await fieldFuelApi.deleteDay(date, effectiveOwnerId);
+      if (selectedDate?.slice(0, 10) === date.slice(0, 10)) closeDay();
+      await loadRange();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Помилка");
+    }
+  };
 
   const openDay = (date: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -932,9 +1012,12 @@ function VisitsFuelPageContent() {
                 )
                 .map((d) => {
                 const dayWarnings = d.warnings ?? [];
+                const noRoute =
+                  (d.completedVisitCount ?? d.report.visitCount ?? 0) === 0 &&
+                  !(d.report.compensationKm != null && Number(d.report.compensationKm) > 0);
                 const hasWarn =
-                  dayWarnings.length > 0 ||
-                  Boolean(d.report.calculationSnapshot?.plannedKmDegraded);
+                  dayWarnings.some((code) => !HOLE_WARNING.has(code)) ||
+                  (!noRoute && Boolean(d.report.calculationSnapshot?.plannedKmDegraded));
                 return (
                 <tr
                   key={d.date}
@@ -943,14 +1026,31 @@ function VisitsFuelPageContent() {
                   }`}
                   onClick={() => openDay(d.date)}>
                   <td className="px-3 py-2 font-medium text-zinc-900">
-                    {DateTime.fromISO(d.date).setZone(CRM_TIME_ZONE).toFormat("dd.MM")}
+                    {formatFuelCalendarDay(d.date, "dd.MM")}
+                    {dayWarnings.includes("route_anchors_not_configured") ? (
+                      <div className="mt-0.5 text-xs font-normal text-amber-800">
+                        {warningText("route_anchors_not_configured")}
+                      </div>
+                    ) : null}
                     {hasWarn ? (
-                      <span className="ml-1 text-xs text-amber-700" title={dayWarnings.join(", ")}>
+                      <span
+                        className="ml-1 text-xs text-amber-700"
+                        title={dayWarnings.map((code) => warningText(code) ?? code).join("\n")}>
                         ⚠
                       </span>
                     ) : null}
                   </td>
-                  <td className="px-3 py-2">{d.report.visitCount ?? "—"}</td>
+                  <td className="px-3 py-2">
+                    <div>{d.completedVisitCount ?? d.report.visitCount ?? "—"}</div>
+                    {d.routableVisitCount != null ? (
+                      <div className="text-xs text-zinc-500">у маршруті {d.routableVisitCount}</div>
+                    ) : null}
+                    {d.storedVisitCount != null &&
+                    d.completedVisitCount != null &&
+                    d.storedVisitCount !== d.completedVisitCount ? (
+                      <div className="text-xs text-amber-700">у звіті було {d.storedVisitCount}</div>
+                    ) : null}
+                  </td>
                   <td
                     className="px-3 py-2"
                     title={
@@ -975,7 +1075,22 @@ function VisitsFuelPageContent() {
                     )}
                   </td>
                   <td className="px-3 py-2">
-                    {fuelStatusLabel(d.report.compensationStatus)}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{fuelStatusLabel(d.report.compensationStatus)}</span>
+                      {(d.report.compensationStatus === "DRAFT" ||
+                        d.report.compensationStatus === "REJECTED") &&
+                      (!effectiveOwnerId || showOwnerFilter) ? (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void removeFuelDay(d.date);
+                          }}
+                          className="rounded border border-red-200 px-2 py-0.5 text-xs font-medium text-red-700 hover:bg-red-50">
+                          {strings.visitsFuelPage.deleteDay}
+                        </button>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
                 );

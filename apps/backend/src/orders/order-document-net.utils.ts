@@ -67,9 +67,9 @@ export function documentTotalAfterReturns(order: {
 }
 
 /**
- * Invoice and waybill view of an order.
- * Lines drop returned qty (only returns that already reduced the order).
- * Total is totalAmount − returnAdjustmentAmount.
+ * Invoice and waybill lines: drop qty that already reduced the order.
+ * The printed «Разом», QR and payment request use the sum of these lines
+ * (the «Сума» column), not totalAmount − returnAdjustmentAmount.
  * Safe to call twice: the result has no remaining adjustment.
  */
 export function applyReturnsToIssuedOrder<

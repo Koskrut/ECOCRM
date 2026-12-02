@@ -17,7 +17,8 @@ import {
   VisitGpsVerification,
 } from "@prisma/client";
 import type { AuthUser } from "../auth/auth.types";
-import { kyivDayBounds, instantToKyivYmd } from "../crm-timezone";
+import { kyivDayBounds } from "../crm-timezone";
+import { fuelRecalcDays, parseClientCompletedAt } from "../field/field-fuel-day";
 import { ActivitiesService } from "../activities/activities.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { VISIT_COMPLETED_EVENT } from "../field/field.events";
@@ -70,6 +71,7 @@ type CompleteVisitInput = {
   resultNote: string;
   nextActionAt?: Date | null;
   nextActionNote?: string | null;
+  completedAt?: string | null;
 };
 
 type LogAdHocVisitInput = {
@@ -78,6 +80,7 @@ type LogAdHocVisitInput = {
   lastName: string;
   outcome: string;
   resultNote: string;
+  completedAt?: string | null;
 };
 
 @Injectable()
@@ -486,11 +489,19 @@ export class VisitsService {
     return this.prisma.visit.findMany({
       where: {
         ...(ownerFilter !== undefined ? { ownerId: ownerFilter } : {}),
-        status: { in: [VisitStatusEnum.SCHEDULED, VisitStatusEnum.IN_PROGRESS, VisitStatusEnum.DONE] },
-        startsAt: {
-          gte: dayStart,
-          lte: dayEnd,
-        },
+        OR: [
+          {
+            status: {
+              in: [VisitStatusEnum.SCHEDULED, VisitStatusEnum.IN_PROGRESS, VisitStatusEnum.DONE],
+            },
+            startsAt: { gte: dayStart, lte: dayEnd },
+          },
+          {
+            status: VisitStatusEnum.DONE,
+            startsAt: null,
+            completedAt: { gte: dayStart, lte: dayEnd },
+          },
+        ],
       },
       orderBy: { startsAt: "asc" },
       include: {
@@ -810,11 +821,12 @@ export class VisitsService {
     }
     const outcomeValue = body.outcome as (typeof VisitOutcomeEnum)[keyof typeof VisitOutcomeEnum];
     const now = new Date();
+    const completedAt = parseClientCompletedAt(body.completedAt, now) ?? now;
 
     const completeDataBase = {
       status: VisitStatusEnum.DONE,
-      completedAt: now,
-      startedAt: existing.startedAt ?? now,
+      completedAt,
+      startedAt: existing.startedAt ?? completedAt,
       outcome: outcomeValue,
       resultNote: body.resultNote.trim(),
       nextActionAt: body.nextActionAt ?? undefined,
@@ -854,7 +866,7 @@ export class VisitsService {
 
     if (existing.contactId || existing.companyId) {
       try {
-        await this.syncVisitResultActivity(existing, body, now, actor, id);
+        await this.syncVisitResultActivity(existing, body, completedAt, actor, id);
       } catch (err) {
         this.logger.warn(
           `Failed to create/update timeline activity for visit ${id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -871,7 +883,7 @@ export class VisitsService {
         try {
           const clientRecordedAt =
             this.normalizeClientRecordedAt(gpsPayload.clientRecordedAt) ?? now;
-          const dayRef = existing.startsAt ?? now;
+          const dayRef = existing.startsAt ?? completedAt;
           const result = await dualWriteCompleteGpsToActiveShift(this.prisma, {
             ownerId: existing.ownerId,
             lat,
@@ -897,12 +909,7 @@ export class VisitsService {
       }
     }
 
-    const dayRef = updated.startsAt ?? updated.completedAt ?? now;
-    const dateStr = instantToKyivYmd(dayRef);
-    void this.eventEmitter.emitAsync(VISIT_COMPLETED_EVENT, {
-      ownerId: updated.ownerId,
-      dateStr,
-    });
+    this.emitFuelRecalc(updated);
 
     return updated;
   }
@@ -949,6 +956,7 @@ export class VisitsService {
 
     const ownerId = actor.id;
     const now = new Date();
+    const completedAt = parseClientCompletedAt(body.completedAt, now) ?? now;
     const gpsLat =
       typeof gpsPayload?.lat === "number" && Number.isFinite(gpsPayload.lat) ? gpsPayload.lat : null;
     const gpsLng =
@@ -1034,10 +1042,10 @@ export class VisitsService {
 
     const completeDataBase = {
       status: VisitStatusEnum.DONE,
-      completedAt: now,
-      startedAt: visit.startedAt ?? now,
-      startsAt: visit.startsAt ?? now,
-      endsAt: visit.endsAt ?? new Date(now.getTime() + 60 * 60_000),
+      completedAt,
+      startedAt: visit.startedAt ?? completedAt,
+      ...(visit.startsAt ? { startsAt: visit.startsAt } : {}),
+      endsAt: visit.endsAt ?? new Date(completedAt.getTime() + 60 * 60_000),
       outcome: outcomeValue,
       resultNote: body.resultNote.trim(),
       phone: contactPhone ?? visit.phone ?? undefined,
@@ -1095,21 +1103,30 @@ export class VisitsService {
           })();
 
     try {
-      await this.syncVisitResultActivity(visitForActivity, completeInput, now, actor, visit.id);
+      await this.syncVisitResultActivity(visitForActivity, completeInput, completedAt, actor, visit.id);
     } catch (err) {
       this.logger.warn(
         `Failed to create/update timeline activity for ad-hoc visit ${visit.id}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
-    const dayRef = updated.startsAt ?? updated.completedAt ?? now;
-    const dateStr = instantToKyivYmd(dayRef);
-    void this.eventEmitter.emitAsync(VISIT_COMPLETED_EVENT, {
-      ownerId: updated.ownerId,
-      dateStr,
-    });
+    this.emitFuelRecalc(updated);
 
     return updated;
+  }
+
+  private emitFuelRecalc(visit: {
+    ownerId: string;
+    startsAt: Date | null;
+    completedAt: Date | null;
+  }) {
+    const { dateStr, previousDateStr } = fuelRecalcDays(visit);
+    if (!dateStr) return;
+    void this.eventEmitter.emitAsync(VISIT_COMPLETED_EVENT, {
+      ownerId: visit.ownerId,
+      dateStr,
+      previousDateStr,
+    });
   }
 
   async listHistory(

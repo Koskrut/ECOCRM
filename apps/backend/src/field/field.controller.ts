@@ -246,6 +246,19 @@ export class FieldController {
     return this.fuel.patchDay(req.user, date, body, ownerId);
   }
 
+  @Delete("fuel/day")
+  async fuelDeleteDay(
+    @Query("date") date: string,
+    @Query("ownerId") ownerId: string | undefined,
+    @Query("transferTo") transferTo: string | undefined,
+    @Req() req: Request & { user?: AuthUser },
+  ) {
+    if (!date) {
+      throw new BadRequestException("date is required");
+    }
+    return this.fuel.deleteDay(req.user, date, ownerId, transferTo);
+  }
+
   @Get("fuel/pending")
   async fuelPending(
     @Query("from") from: string,

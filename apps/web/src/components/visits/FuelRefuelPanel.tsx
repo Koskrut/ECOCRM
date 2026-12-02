@@ -17,6 +17,18 @@ function formatMoney(v: number): string {
   return `${v.toLocaleString("uk-UA", { maximumFractionDigits: 2 })} грн`;
 }
 
+function receiptPriceLabel(item: FuelRefuelEntry): string {
+  const price =
+    item.pricePerLiter != null
+      ? item.pricePerLiter
+      : item.liters > 0
+        ? item.amount / item.liters
+        : null;
+  return price != null
+    ? `${price.toLocaleString("uk-UA", { maximumFractionDigits: 2 })} грн/л`
+    : "—";
+}
+
 export function FuelRefuelList({ items, canDelete, onDelete }: FuelRefuelListProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -46,11 +58,7 @@ export function FuelRefuelList({ items, canDelete, onDelete }: FuelRefuelListPro
             <div className="text-sm font-semibold text-zinc-900">
               {item.liters} л · {formatMoney(item.amount)}
             </div>
-            <div className="text-xs text-zinc-500">
-              {item.liters > 0
-                ? `${(item.amount / item.liters).toLocaleString("uk-UA", { maximumFractionDigits: 2 })} грн/л`
-                : "—"}
-            </div>
+            <div className="text-xs text-zinc-500">{receiptPriceLabel(item)}</div>
             <div className="mt-1 text-xs text-zinc-400">
               {new Date(item.createdAt).toLocaleString("uk-UA")}
             </div>
@@ -87,8 +95,6 @@ export function FuelRefuelModal({ date, ownerId, onClose, onCreated }: FuelRefue
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [updateProfilePrice, setUpdateProfilePrice] = useState(false);
-
   useEffect(() => {
     if (!file) {
       setPreviewUrl(null);
@@ -134,11 +140,6 @@ export function FuelRefuelModal({ date, ownerId, onClose, onCreated }: FuelRefue
         },
         ownerId,
       );
-      if (updateProfilePrice && impliedPricePerLiter != null && !ownerId) {
-        await fieldFuelApi.updateProfile({
-          fuelPricePerLiter: Math.round(impliedPricePerLiter * 100) / 100,
-        });
-      }
       onCreated();
       onClose();
     } catch (e) {
@@ -153,7 +154,8 @@ export function FuelRefuelModal({ date, ownerId, onClose, onCreated }: FuelRefue
       <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-lg">
         <h2 className="text-lg font-semibold text-zinc-900">Чек заправки</h2>
         <p className="mt-1 text-xs text-zinc-500">
-          Реальна витрата з чека. Не змінює компенсацію км автоматично.
+          Ціна цього чека — сума поділена на літри. Вона діє для оцінки км від цього дня до
+          наступної заправки. Надісланий, затверджений і виплачений день не перераховується.
         </p>
         {err ? <p className="mt-2 text-sm text-red-600">{err}</p> : null}
         <div className="mt-4 space-y-3 text-sm">
@@ -181,26 +183,11 @@ export function FuelRefuelModal({ date, ownerId, onClose, onCreated }: FuelRefue
           </div>
           {impliedPricePerLiter != null ? (
             <p className="rounded border border-zinc-100 bg-zinc-50 px-2 py-1.5 text-xs text-zinc-700">
-              Ціна з чека:{" "}
+              Ціна цього чека:{" "}
               <span className="font-semibold">
                 {impliedPricePerLiter.toLocaleString("uk-UA", { maximumFractionDigits: 2 })} грн/л
               </span>
             </p>
-          ) : null}
-          {!ownerId ? (
-            <label className="flex items-start gap-2 text-xs text-zinc-700">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={updateProfilePrice}
-                onChange={(e) => setUpdateProfilePrice(e.target.checked)}
-                disabled={impliedPricePerLiter == null}
-              />
-              <span>
-                Оновити ціну в профілі (для оцінки компенсації км). Лише за вашою згодою — не
-                застосовується автоматично.
-              </span>
-            </label>
           ) : null}
           <div>
             <label className="text-xs font-medium text-zinc-600">Фото чека</label>

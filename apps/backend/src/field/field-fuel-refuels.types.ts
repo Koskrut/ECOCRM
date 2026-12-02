@@ -5,6 +5,8 @@ export type FuelRefuelEntryDto = {
   fuelDayReportId: string;
   liters: number;
   amount: number;
+  /** This receipt's amount / liters. Not a monthly average. */
+  pricePerLiter: number | null;
   currency: string;
   receiptFileName: string;
   receiptMimeType: string;

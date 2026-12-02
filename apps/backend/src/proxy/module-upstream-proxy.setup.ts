@@ -85,6 +85,11 @@ export const MODULE_UPSTREAM_REGEX_MOUNTS: Array<{
   {
     moduleId: "int.google_sheet" as ModuleId,
     envVar: "GOOGLE_SHEET_UPSTREAM_URL",
+    test: (p) => /^\/contacts\/[^/]+\/send-to-sheet(\/|$)/.test(p),
+  },
+  {
+    moduleId: "int.google_sheet" as ModuleId,
+    envVar: "GOOGLE_SHEET_UPSTREAM_URL",
     test: (p) => /^\/settings\/google-sheet(\/|$)/.test(p),
   },
   {

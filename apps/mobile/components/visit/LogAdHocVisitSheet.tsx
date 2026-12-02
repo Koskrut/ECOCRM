@@ -56,6 +56,7 @@ export function LogAdHocVisitSheet({ visible, onClose, onSuccess }: Props) {
       return;
     }
     setBusy(true);
+    const completedAt = new Date().toISOString();
     try {
       const gps = await captureGpsForVisitRequest();
       await visitsApi.logAdHoc(token, {
@@ -64,6 +65,7 @@ export function LogAdHocVisitSheet({ visible, onClose, onSuccess }: Props) {
         lastName: lastName.trim(),
         outcome,
         resultNote: resultNote.trim(),
+        completedAt,
         ...(gps ?? {}),
       });
       reset();
@@ -80,6 +82,7 @@ export function LogAdHocVisitSheet({ visible, onClose, onSuccess }: Props) {
             lastName: lastName.trim(),
             outcome,
             resultNote: resultNote.trim(),
+            completedAt,
             ...(gps ?? {}),
           },
         });

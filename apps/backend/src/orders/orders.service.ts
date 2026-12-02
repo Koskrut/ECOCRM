@@ -92,6 +92,8 @@ import {
   type OrderPromoDefinition,
   type OrderPromoType,
 } from "./order-line-total.utils";
+import { computeReturnAdjustmentAmount } from "../order-returns/order-return-adjustment.utils";
+import { countsTowardOrderReturnAdjustment } from "../order-returns/order-return-mis-pick.utils";
 import { OrderReturnsService } from "../order-returns/order-returns.service";
 import { syncMisPickOutboundForReplacementOrder } from "../order-returns/order-return-replacement.utils";
 import { PICKUP_AUTO_SHIP_REASON, PICKUP_AUTO_SHIP_WHERE } from "./pickup-auto-ship.util";
@@ -2611,6 +2613,51 @@ export class OrdersService {
     return { items };
   }
 
+  /**
+   * returnAdjustmentAmount from returns that already reduce the order,
+   * using each line's current lineTotal (including a closed return repriced after close).
+   */
+  private async returnAdjustmentFromCurrentLines(
+    orderId: string,
+    totals: { subtotalAmount: number; totalAmount: number },
+    db: Prisma.TransactionClient | PrismaService,
+  ): Promise<number> {
+    const returns = await db.orderReturn.findMany({
+      where: { orderId },
+      select: {
+        status: true,
+        reason: true,
+        outboundWaivedAt: true,
+        items: {
+          select: {
+            qtyReturned: true,
+            orderItem: { select: { qty: true, lineTotal: true } },
+          },
+        },
+      },
+    });
+    const financial = returns.filter((ret) =>
+      countsTowardOrderReturnAdjustment({
+        status: ret.status,
+        reason: ret.reason,
+        outboundWaivedAt: ret.outboundWaivedAt,
+        items: [],
+      }),
+    );
+    return computeReturnAdjustmentAmount(
+      financial.map((ret) => ({
+        items: ret.items.map((item) => ({
+          qtyReturned: item.qtyReturned,
+          orderItem: {
+            qty: item.orderItem.qty,
+            lineTotal: item.orderItem.lineTotal,
+          },
+        })),
+      })),
+      totals,
+    );
+  }
+
   private async recalcAndReturn(orderId: string, tx?: Prisma.TransactionClient) {
     const db = tx ?? this.prisma;
     const order = await db.order.findUnique({
@@ -2621,7 +2668,13 @@ export class OrdersService {
 
     const subtotal = order.items.reduce((sum, it) => sum + (it.lineTotal ?? 0), 0);
     const a = this.calc(subtotal, order.discountAmount, order.paidAmount);
-    const returnAdjustment = Math.max(0, Number(order.returnAdjustmentAmount ?? 0));
+    // Price, qty, discount and promo edits land here after line totals are saved.
+    // Reprice every return that already reduces the order from the current lineTotal, then debt.
+    const returnAdjustment = await this.returnAdjustmentFromCurrentLines(
+      orderId,
+      { subtotalAmount: a.subtotal, totalAmount: a.total },
+      db,
+    );
     const fxWriteOff = Math.max(0, Number(order.fxWriteOffAmount ?? 0));
     const { effectiveTotal, debtAmount, creditAmount } = computeOrderDebtAndCredit({
       totalAmount: a.total,
@@ -2644,6 +2697,7 @@ export class OrdersService {
       data: {
         subtotalAmount: a.subtotal,
         totalAmount: a.total,
+        returnAdjustmentAmount: returnAdjustment,
         debtAmount,
         creditAmount,
         financialStatus,

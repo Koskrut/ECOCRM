@@ -14,7 +14,7 @@ import {
 } from "@prisma/client";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { AuthUser } from "../auth/auth.types";
-import { instantToKyivYmd, kyivDayBounds, todayYmdKyiv } from "../crm-timezone";
+import { kyivCalendarDayKey, kyivCalendarDayYmd, kyivDayBounds, todayYmdKyiv } from "../crm-timezone";
 import { NotificationsService } from "../notifications/notifications.service";
 import { GPS_STALE_THRESHOLD_MS } from "../presence/presence.constants";
 import { PrismaService } from "../prisma/prisma.service";
@@ -119,7 +119,7 @@ export class FieldShiftsService {
   ) {}
 
   private calendarDateKey(dateStr: string): Date {
-    return new Date(`${dateStr}T00:00:00.000Z`);
+    return kyivCalendarDayKey(dateStr);
   }
 
   private async loadOwnerGarage(ownerId: string): Promise<{
@@ -254,7 +254,7 @@ export class FieldShiftsService {
           : {}),
       },
     });
-    const dateStr = updated.date.toISOString().slice(0, 10);
+    const dateStr = kyivCalendarDayYmd(updated.date);
     void this.eventEmitter.emitAsync(SHIFT_ENDED_EVENT, {
       ownerId,
       dateStr,
@@ -634,7 +634,7 @@ export class FieldShiftsService {
       },
     });
 
-    const dateStr = instantToKyivYmd(shift.date);
+    const dateStr = kyivCalendarDayYmd(shift.date);
     return { shift: updated, dateStr, ownerId: shift.ownerId };
   }
 
@@ -722,13 +722,13 @@ export class FieldShiftsService {
     if (!shift) {
       throw new NotFoundException("Shift not found");
     }
-    const shiftDayYmd = instantToKyivYmd(shift.date);
+    const shiftDayYmd = kyivCalendarDayYmd(shift.date);
     let shiftClosed = false;
     let lateFlushUntil: Date | null = null;
 
     if (shift.status === FieldShiftStatus.ENDED) {
       const endedAt = shift.endedAt;
-      if (endedAt && instantToKyivYmd(endedAt) === shiftDayYmd) {
+      if (endedAt && kyivCalendarDayYmd(endedAt) === shiftDayYmd) {
         lateFlushUntil = new Date(endedAt.getTime() + LATE_FLUSH_AFTER_END_MS);
       } else {
         return {
@@ -816,7 +816,7 @@ export class FieldShiftsService {
         continue;
       }
 
-      if (instantToKyivYmd(clientRecordedAt) !== shiftDayYmd) {
+      if (kyivCalendarDayYmd(clientRecordedAt) !== shiftDayYmd) {
         rejected += 1;
         rejectReasons.wrong_day = (rejectReasons.wrong_day ?? 0) + 1;
         shiftClosed = true;

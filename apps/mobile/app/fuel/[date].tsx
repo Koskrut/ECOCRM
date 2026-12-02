@@ -23,10 +23,24 @@ import { Screen } from "@/components/ui/Screen";
 import { TextField } from "@/components/ui/TextField";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch, apiUploadForm } from "@/lib/api";
+import { formatFuelCalendarLabel, formatKyivDateKey } from "@/lib/date";
 import { refuelReceiptUrl, type FuelRefuelEntry, type FuelRefuelTotals } from "@/lib/fuel-refuels";
 import { useTheme } from "@/lib/design/theme-context";
 import { gpsVerificationLabel } from "@/lib/labels";
 import { t } from "@/lib/i18n";
+
+function holeCaption(warnings: string[]): string | null {
+  if (warnings.includes("gps_low_coverage")) return t("fuel.holeLowCoverage");
+  if (warnings.includes("gps_ended_before_last_visit")) return t("fuel.holeEndedEarly");
+  if (warnings.includes("insufficient_gps_samples")) return t("fuel.holeFewSamples");
+  if (warnings.includes("gps_snap_loop_collapse")) return t("fuel.holeLoop");
+  if (warnings.includes("gps_implausibly_short_vs_visits")) return t("fuel.holeShort");
+  if (warnings.includes("gps_implausibly_long_vs_visits")) return t("fuel.holeLong");
+  if (warnings.includes("track_too_short") || warnings.includes("no_tracking_shift")) {
+    return t("fuel.holeNoTrack");
+  }
+  return null;
+}
 
 type BreakdownRow = {
   id: string;
@@ -56,6 +70,8 @@ type FuelDayResponse = {
     calculationSnapshot?: {
       payoutConfirmedStopCount?: number;
       payoutPlanStopCount?: number;
+      fuelPricePerLiter?: number | null;
+      fuelPriceSource?: "receipt" | "profile" | "none";
     } | null;
   };
   breakdown: BreakdownRow[];
@@ -97,10 +113,9 @@ export default function FuelDayScreen() {
   const [refuelLiters, setRefuelLiters] = useState("");
   const [refuelAmount, setRefuelAmount] = useState("");
   const [refuelPhoto, setRefuelPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
-  const [updateProfilePrice, setUpdateProfilePrice] = useState(false);
 
   function formatFallback(): string {
-    return new Date().toISOString().slice(0, 10);
+    return formatKyivDateKey();
   }
 
   const reload = useCallback(async () => {
@@ -184,20 +199,10 @@ export default function FuelDayScreen() {
         form,
         { token },
       );
-      if (updateProfilePrice && impliedPricePerLiter != null) {
-        await apiFetch("/field/profile", {
-          method: "PATCH",
-          token,
-          body: JSON.stringify({
-            fuelPricePerLiter: Math.round(impliedPricePerLiter * 100) / 100,
-          }),
-        });
-      }
       setRefuelOpen(false);
       setRefuelLiters("");
       setRefuelAmount("");
       setRefuelPhoto(null);
-      setUpdateProfilePrice(false);
       await reload();
       Alert.alert(t("common.done"), t("fuel.refuelSaved"));
     } catch (e) {
@@ -276,7 +281,7 @@ export default function FuelDayScreen() {
         refreshControl={
           <RefreshControl refreshing={loading} onRefresh={reload} tintColor={theme.colors.primary} />
         }>
-        <AppHeader title={date} subtitle={t("fuel.dayHint")} large={false} />
+        <AppHeader title={formatFuelCalendarLabel(date)} subtitle={t("fuel.dayHint")} large={false} />
 
         {loading && !data ? <ActivityIndicator color={theme.colors.primary} /> : null}
 
@@ -360,6 +365,17 @@ export default function FuelDayScreen() {
                     ? `${Number(r.amountEstimated)} ${t("common.currency")}`
                     : "—"}
                 </Text>
+                {r.calculationSnapshot?.fuelPricePerLiter != null ? (
+                  <Text style={[theme.typography.caption, { color: theme.colors.textMuted, marginTop: 2 }]}>
+                    {r.calculationSnapshot.fuelPriceSource === "profile"
+                      ? t("fuel.dayPriceProfile", {
+                          value: Number(r.calculationSnapshot.fuelPricePerLiter),
+                        })
+                      : t("fuel.dayPriceReceipt", {
+                          value: Number(r.calculationSnapshot.fuelPricePerLiter),
+                        })}
+                  </Text>
+                ) : null}
                 {r.amountEstimated == null && r.compensationKm != null ? (
                   <Text style={[theme.typography.caption, { color: theme.colors.warningText, marginTop: 2 }]}>
                     {t("fuel.amountNeedPrice")}
@@ -407,7 +423,10 @@ export default function FuelDayScreen() {
                     {item.liters > 0 ? (
                       <Text style={[theme.typography.caption, { color: theme.colors.textMuted, marginTop: 2 }]}>
                         {t("fuel.impliedPrice", {
-                          value: Math.round((item.amount / item.liters) * 100) / 100,
+                          value:
+                            item.pricePerLiter != null
+                              ? item.pricePerLiter
+                              : item.amount / item.liters,
                         })}
                       </Text>
                     ) : null}
@@ -423,6 +442,11 @@ export default function FuelDayScreen() {
               </ScrollView>
             )}
 
+            {holeCaption(data?.warnings ?? []) ? (
+              <Text style={[theme.typography.caption, { color: theme.colors.textMuted, marginBottom: 12 }]}>
+                {holeCaption(data?.warnings ?? [])}
+              </Text>
+            ) : null}
             {(data?.warnings ?? []).includes("insufficient_completed_visits") ? (
               <Text style={[theme.typography.caption, { color: theme.colors.warningText, marginBottom: 12 }]}>
                 {t("fuel.insufficientVisits")}
@@ -524,24 +548,6 @@ export default function FuelDayScreen() {
                 })}
               </Text>
             ) : null}
-            <Pressable
-              onPress={() => setUpdateProfilePrice((v) => !v)}
-              disabled={impliedPricePerLiter == null}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 10 }}>
-              <View
-                style={{
-                  width: 18,
-                  height: 18,
-                  borderWidth: 1,
-                  borderColor: theme.colors.border,
-                  borderRadius: 4,
-                  backgroundColor: updateProfilePrice ? theme.colors.primary : "transparent",
-                }}
-              />
-              <Text style={[theme.typography.caption, { color: theme.colors.text, flex: 1 }]}>
-                {t("fuel.updateProfilePrice")}
-              </Text>
-            </Pressable>
             <View style={styles.refuelPhotoRow}>
               <AppButton label={t("fuel.refuelCamera")} onPress={() => void pickPhoto(true)} variant="secondary" />
               <AppButton label={t("fuel.refuelGallery")} onPress={() => void pickPhoto(false)} variant="secondary" />

@@ -1123,6 +1123,7 @@ function VisitsPageContent() {
       const updated = await visitsApi.complete(resultModalVisit.id, {
         outcome: resultOutcome.trim(),
         resultNote: resultNote.trim(),
+        completedAt: new Date().toISOString(),
         nextActionAt: resultNextActionAt ? new Date(resultNextActionAt).toISOString() : undefined,
         nextActionNote: resultNextActionNote.trim() || undefined,
       });
@@ -1296,6 +1297,9 @@ function VisitsPageContent() {
               </button>
               <div className="rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-sm tabular-nums text-zinc-700">
                 {dateParam}
+                <span className="ml-2 text-zinc-500">
+                  завершені {dayVisits.filter((v) => v.status === "DONE").length}
+                </span>
               </div>
             </div>
             {!routeSessionState?.session?.isActive && planOwnerOpts && !readOnlyPlan ? (

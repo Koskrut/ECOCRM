@@ -16,8 +16,26 @@ import { IconButton } from "@/components/ui/IconButton";
 import { Screen } from "@/components/ui/Screen";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch } from "@/lib/api";
-import { formatLocalDateKey } from "@/lib/date";
+import { formatFuelCalendarLabel, formatKyivDateKey } from "@/lib/date";
 import { useTheme } from "@/lib/design/theme-context";
+
+const HOLE_WARNING = new Set([
+  "gps_low_coverage",
+  "gps_low_coverage_partial_payout",
+  "gps_ended_before_last_visit",
+  "gps_ended_early_partial_payout",
+  "insufficient_gps_samples",
+  "gps_snap_loop_collapse",
+  "gps_implausibly_short_vs_visits",
+  "gps_implausibly_long_vs_visits",
+  "no_tracking_shift",
+  "track_too_short",
+  "gps_track_too_short",
+  "gps_track_unavailable",
+  "gps_track_degraded",
+  "gps_track_ineligible",
+  "gps_partial_coverage",
+]);
 import { t } from "@/lib/i18n";
 
 type FuelRangeResponse = {
@@ -41,6 +59,9 @@ type FuelRangeResponse = {
     warnings?: string[];
     refuelCount?: number;
     refuelAmountTotal?: number;
+    completedVisitCount?: number;
+    routableVisitCount?: number;
+    storedVisitCount?: number | null;
     report: {
       compensationKm: number | null;
       litersEstimated: number | null;
@@ -78,7 +99,7 @@ export default function FuelMonthScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { token } = useAuth();
-  const [monthKey, setMonthKey] = useState(() => formatLocalDateKey().slice(0, 7));
+  const [monthKey, setMonthKey] = useState(() => formatKyivDateKey().slice(0, 7));
   const [data, setData] = useState<FuelRangeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [onlyWithKm, setOnlyWithKm] = useState(false);
@@ -135,6 +156,7 @@ export default function FuelMonthScreen() {
             {data?.profile.fuelPricePerLiter != null
               ? t("fuel.pricePerLiter", { value: Number(data.profile.fuelPricePerLiter) })
               : ""}
+            {data?.profile.fuelPricePerLiter != null ? ` · ${t("fuel.priceFallbackHint")}` : ""}
           </Text>
         </Card>
 
@@ -191,7 +213,7 @@ export default function FuelMonthScreen() {
           const hugePlan =
             d.report.plannedKm != null && Number(d.report.plannedKm) > 500;
           const hasWarn =
-            warns.length > 0 ||
+            warns.some((code) => !HOLE_WARNING.has(code)) ||
             hugePlan ||
             warns.some((w) => w.startsWith("planned_km_"));
           return (
@@ -207,14 +229,26 @@ export default function FuelMonthScreen() {
             <View style={styles.dayRow}>
               <View style={styles.flex}>
                 <Text style={theme.typography.bodyMedium}>
-                  {d.date}
+                  {formatFuelCalendarLabel(d.date)}
                   {hasWarn ? " ⚠" : ""}
                 </Text>
                 <Text style={[theme.typography.caption, { color: theme.colors.textMuted, marginTop: 2 }]}>
                   {t("fuel.visitsKm", {
-                    visits: d.report.visitCount ?? 0,
+                    visits: d.completedVisitCount ?? d.report.visitCount ?? 0,
                     km: d.report.compensationKm ?? "—",
                   })}
+                  {d.routableVisitCount != null
+                    ? ` · ${t("fuel.inRoute", { count: d.routableVisitCount })}`
+                    : ""}
+                  {d.storedVisitCount != null &&
+                  d.completedVisitCount != null &&
+                  d.storedVisitCount !== d.completedVisitCount
+                    ? ` · ${t("fuel.storedVisits", { count: d.storedVisitCount })}`
+                    : ""}
+                  {warns.includes("km_without_visits") ? ` · ${t("fuel.kmWithoutVisits")}` : ""}
+                  {warns.includes("route_anchors_not_configured")
+                    ? ` · ${t("fuel.routeAnchorsMissing")}`
+                    : ""}
                   {hugePlan
                     ? ` · ${t("fuel.planSuspect")} (${d.report.plannedKm} км)`
                     : ""}

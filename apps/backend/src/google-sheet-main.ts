@@ -15,6 +15,7 @@ import { PrismaModule } from "./prisma/prisma.module";
 import { AuditContextModule } from "./audit/audit.module";
 import { IntegrationPortsModule } from "./integration-ports/integration-ports.module";
 import { GoogleSheetModule } from "./integrations/google-sheet/google-sheet.module";
+import { GoogleSheetSidecarRoutesModule } from "./integrations/google-sheet/google-sheet-sidecar-routes.module";
 import { SystemModule } from "./system/system.module";
 import { ModuleAccessGuard } from "./modules/gating/module-access.guard";
 import { UnauthorizedExceptionFilter } from "./common/unauthorized-exception.filter";
@@ -29,6 +30,7 @@ import { UnauthorizedExceptionFilter } from "./common/unauthorized-exception.fil
     RbacModule,
     SystemModule,
     GoogleSheetModule,
+    GoogleSheetSidecarRoutesModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },

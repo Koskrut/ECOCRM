@@ -7,7 +7,7 @@ import { IconButton } from "@/components/ui/IconButton";
 import {
   addDaysToDateKey,
   formatHumanDate,
-  formatLocalDateKey,
+  formatKyivDateKey,
   isSameDateKey,
   parseDateKey,
 } from "@/lib/date";
@@ -22,7 +22,7 @@ type Props = {
 
 export function VisitDayNavigator({ dateKey, onDateKeyChange, onOpenCalendar }: Props) {
   const theme = useTheme();
-  const todayKey = formatLocalDateKey();
+  const todayKey = formatKyivDateKey();
   const isToday = isSameDateKey(dateKey, todayKey);
 
   return (

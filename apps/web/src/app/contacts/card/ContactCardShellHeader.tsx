@@ -35,11 +35,14 @@ type Args = {
   badges?: string[];
   onOpenCompany?: (id: string) => void;
   creatingOrder: boolean;
+  sendingTo1C: boolean;
+  canSendTo1C: boolean;
   queueingDialer: boolean;
   resetPasswordLoading: boolean;
   canEnqueueDialer: boolean;
   canDelete: boolean;
   onCreateOrder: () => void;
+  onSendTo1C: () => void;
   onCreateTask: () => void;
   onScheduleVisit: () => void;
   onEnqueueDialer: () => void;
@@ -67,11 +70,14 @@ export function useContactCardShellHeader(args: Args): {
     badges = [],
     onOpenCompany,
     creatingOrder,
+    sendingTo1C,
+    canSendTo1C,
     queueingDialer,
     resetPasswordLoading,
     canEnqueueDialer,
     canDelete,
     onCreateOrder,
+    onSendTo1C,
     onCreateTask,
     onScheduleVisit,
     onEnqueueDialer,
@@ -159,6 +165,19 @@ export function useContactCardShellHeader(args: Args): {
           >
             {creatingOrder ? t.actions.creatingOrder : t.actions.createOrder}
           </button>
+          {canSendTo1C ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onSendTo1C();
+              }}
+              disabled={sendingTo1C}
+              className="block w-full rounded px-2 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+            >
+              {sendingTo1C ? t.actions.sendingTo1C : t.actions.sendTo1C}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {

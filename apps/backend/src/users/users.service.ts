@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   CallQueueItemStatus,
   ConversationStatus,
@@ -14,6 +15,7 @@ import {
   normalizeUsername,
   usernameBaseFromEmail,
 } from "../auth/username.util";
+import { FUEL_PROFILE_PRICE_CHANGED } from "../field/field.events";
 import { validatePersonalBonusTriplet } from "../payroll/payroll-accrual.util";
 
 const OPEN_TASK_STATUSES: TaskStatus[] = [TaskStatus.OPEN, TaskStatus.IN_PROGRESS];
@@ -31,6 +33,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly events: EventEmitter2,
   ) {}
 
   private userListInclude = {
@@ -280,6 +283,9 @@ export class UsersService {
         },
         update: profileData,
       });
+      if (payload.fuelPricePerLiter !== undefined) {
+        this.events.emit(FUEL_PROFILE_PRICE_CHANGED, { ownerId: id });
+      }
     }
 
     const hasPayrollPayload =

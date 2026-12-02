@@ -1,16 +1,24 @@
 import {
   isTrackEligibleForCompensation,
   MIN_TRACK_COMPENSATION_KM,
+  MIN_TRACK_COMPENSATION_SAMPLES,
+  MIN_TRACK_COVERAGE_RATIO,
+  MIN_VISIT_ROUTE_KM_FOR_SANITY,
+  TRACK_END_GRACE_MIN,
+  TRACK_VS_VISITS_MAX_RATIO,
   type TrackCompensationInput,
 } from "../visits/route-routing.util";
 
-/** Snapshot marker so getOrCreateDay migrates DRAFT/REJECTED off GPS payout. */
-export const FUEL_PAYOUT_POLICY = "plan_primary_gps_display";
+/** Snapshot marker so getOrCreateDay migrates DRAFT/REJECTED onto GPS payout. */
+export const FUEL_PAYOUT_POLICY = "gps_primary_visits_fallback";
 /**
- * Full OSRM plan when valid; GPS/contradiction/extras/DONE count do not change money.
- * Bump so DRAFT/REJECTED remigrate via getOrCreateDay.
+ * Whole snapped GPS track, otherwise the closed-visit road. Plan km is display only.
+ * Bump so DRAFT/REJECTED remigrate via getOrCreateDay. Frozen rows stay.
  */
-export const FUEL_PAYOUT_POLICY_VERSION = "plan_primary_gps_display_v2.2";
+export const FUEL_PAYOUT_POLICY_VERSION = "gps_primary_visits_fallback_v1";
+
+/** Visit road of at least 2 km: a whole track is not shorter than half of it. */
+const TRACK_VS_VISITS_MIN_RATIO = 0.5;
 
 /**
  * @deprecated Money path no longer uses DONE-guard. Kept for callers/tests that still
@@ -18,7 +26,7 @@ export const FUEL_PAYOUT_POLICY_VERSION = "plan_primary_gps_display_v2.2";
  */
 export const FUEL_PLAN_PAYOUT_REQUIRES_DONE_VISIT = false;
 
-export type FuelPayoutKind = "planned" | "fact_visits" | "none";
+export type FuelPayoutKind = "fact_gps" | "fact_visits" | "none";
 
 export type CompensationPayoutResult = {
   kind: FuelPayoutKind;
@@ -46,9 +54,42 @@ export type CompensationPayoutInput = {
   partialPlanKm?: number | null;
   /** Ignored for money — warning via collectFuelGpsWarnings only. */
   visitTrackContradiction?: boolean;
-  /** Ignored for money (v2.2). */
+  /** Ignored for money. */
   requiresDoneVisit?: boolean;
+  hasTrackingEnabledShift?: boolean;
+  filteredSampleCount?: number;
+  coverageRatio?: number | null;
+  /** OSRM match kilometres. Raw polyline is never paid. */
+  snappedTrackDistanceKm?: number | null;
+  snapFailureReason?: string | null;
+  lastSampleAt?: Date | string | null;
+  lastDoneVisitCompletedAt?: Date | string | null;
 };
+
+/** GPS quality notes. They explain a holey track and do not by themselves mark the table row. */
+export const FUEL_HOLE_WARNING_CODES = [
+  "gps_low_coverage",
+  "gps_low_coverage_partial_payout",
+  "gps_ended_before_last_visit",
+  "gps_ended_early_partial_payout",
+  "insufficient_gps_samples",
+  "gps_snap_loop_collapse",
+  "gps_implausibly_short_vs_visits",
+  "gps_implausibly_long_vs_visits",
+  "no_tracking_shift",
+  "track_too_short",
+  "gps_track_too_short",
+  "gps_track_unavailable",
+  "gps_track_degraded",
+  "gps_track_ineligible",
+  "gps_partial_coverage",
+] as const;
+
+const FUEL_HOLE_WARNING_SET = new Set<string>(FUEL_HOLE_WARNING_CODES);
+
+export function fuelWarningLightsTriangle(code: string): boolean {
+  return !FUEL_HOLE_WARNING_SET.has(code);
+}
 
 function kmUsable(km: number | null | undefined): km is number {
   return km != null && Number.isFinite(km) && km >= MIN_TRACK_COMPENSATION_KM;
@@ -81,13 +122,55 @@ function emptyCounts(planVisitIds: string[], confirmed: number): Pick<
   };
 }
 
+function timeMs(value: Date | string | null | undefined): number | null {
+  if (value == null) return null;
+  const t = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
 /**
- * Money policy v2.2 (prod override):
+ * Null when the snapped track is whole and can be paid.
+ * Otherwise the first reason the track is holey or empty.
+ * plannedKm is not an input: the morning plan never makes a track whole.
+ */
+export function wholeTrackHoleReason(input: CompensationPayoutInput): string | null {
+  if (input.snapFailureReason === "gps_snap_loop_collapse") return "gps_snap_loop_collapse";
+  if (!input.hasTrackingEnabledShift) return "no_tracking_shift";
+  if ((input.filteredSampleCount ?? 0) < MIN_TRACK_COMPENSATION_SAMPLES) {
+    return "insufficient_gps_samples";
+  }
+  const snapped = input.snappedTrackDistanceKm;
+  if (snapped == null || !Number.isFinite(snapped) || snapped < MIN_TRACK_COMPENSATION_KM) {
+    return "track_too_short";
+  }
+  const coverage = input.coverageRatio;
+  if (coverage != null && Number.isFinite(coverage) && coverage < MIN_TRACK_COVERAGE_RATIO) {
+    return "gps_low_coverage";
+  }
+  const lastSampleMs = timeMs(input.lastSampleAt);
+  const lastDoneMs = timeMs(input.lastDoneVisitCompletedAt);
+  if (
+    lastSampleMs != null &&
+    lastDoneMs != null &&
+    lastSampleMs < lastDoneMs - TRACK_END_GRACE_MIN * 60_000
+  ) {
+    return "gps_ended_before_last_visit";
+  }
+  const visits = input.visitRouteKm;
+  if (visits != null && Number.isFinite(visits) && visits >= MIN_VISIT_ROUTE_KM_FOR_SANITY) {
+    if (snapped < visits * TRACK_VS_VISITS_MIN_RATIO) return "gps_implausibly_short_vs_visits";
+    if (snapped > visits * TRACK_VS_VISITS_MAX_RATIO) return "gps_implausibly_long_vs_visits";
+  }
+  return null;
+}
+
+/**
+ * Money:
  * - WALK_TRANSIT → none
- * - Valid OSRM plan → full plannedKm (planned_osrm_full)
- * - Else visitRouteKm → fact_visits
- * - Else none
- * Never fact_gps. Contradiction / extras / partial / 0 DONE do not change money.
+ * - Whole snapped GPS track → fact_gps (fact_gps_whole_track)
+ * - Holey or empty track with a visit road → fact_visits (fact_visits_holey_track + reason)
+ * - Neither → null and compensation_review_required
+ * plannedKm is stored for the morning picture and is never compensationKm.
  */
 export function selectCompensationPayout(input: CompensationPayoutInput): CompensationPayoutResult {
   const planVisitIds = input.planVisitIds ?? [];
@@ -106,18 +189,12 @@ export function selectCompensationPayout(input: CompensationPayoutInput): Compen
     };
   }
 
-  const planKm = input.plannedKm;
-  const planOk =
-    kmUsable(planKm) &&
-    !input.plannedDegraded &&
-    input.plannedSource === "osrm" &&
-    planVisitIds.length > 0;
-
-  if (planOk) {
+  const hole = wholeTrackHoleReason(input);
+  if (hole == null && input.snappedTrackDistanceKm != null) {
     return {
-      kind: "planned",
-      compensationKm: planKm,
-      payoutReason: "planned_osrm_full",
+      kind: "fact_gps",
+      compensationKm: input.snappedTrackDistanceKm,
+      payoutReason: "fact_gps_whole_track",
       warnings: [],
       ineligibleReason: null,
       ...counts,
@@ -125,18 +202,13 @@ export function selectCompensationPayout(input: CompensationPayoutInput): Compen
   }
 
   if (kmUsable(input.visitRouteKm)) {
-    const reason =
-      input.plannedSource !== "osrm" && kmUsable(planKm)
-        ? "fact_visits_plan_not_osrm"
-        : input.plannedDegraded && kmUsable(planKm)
-          ? "fact_visits_plan_degraded"
-          : "fact_visits_no_plan";
+    const reason = hole ?? "no_tracking_shift";
     return {
       kind: "fact_visits",
       compensationKm: input.visitRouteKm,
-      payoutReason: reason,
-      warnings: [],
-      ineligibleReason: null,
+      payoutReason: `fact_visits_holey_track:${reason}`,
+      warnings: [reason],
+      ineligibleReason: reason,
       ...counts,
     };
   }
@@ -144,9 +216,9 @@ export function selectCompensationPayout(input: CompensationPayoutInput): Compen
   return {
     kind: "none",
     compensationKm: null,
-    payoutReason: "none_no_plan_no_visits",
+    payoutReason: "none_no_track_no_visits",
     warnings: ["compensation_review_required"],
-    ineligibleReason: "compensation_unavailable",
+    ineligibleReason: hole ?? "compensation_unavailable",
     ...counts,
   };
 }
