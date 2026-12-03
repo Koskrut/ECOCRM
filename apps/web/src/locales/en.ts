@@ -1095,6 +1095,10 @@ export const en = {
       uploaded: (rows: number) => `Published ${rows} stock rows`,
       uploadedSkipped: (rows: number, sku: number) =>
         `Published ${rows} stock rows. ${sku} articles were not linked to a product`,
+      uploadedSkippedParts: (rows: number, partRows: number, sample: string, extra: number) =>
+        extra > 0
+          ? `Published ${rows} stock rows. Skipped ${partRows} part rows with no code on the product card. Codes: ${sample} (+${extra})`
+          : `Published ${rows} stock rows. Skipped ${partRows} part rows with no code on the product card. Codes: ${sample}`,
       unassigned: "No warehouse",
       loadError: "Could not load the production board",
       needHint: (n: number) => `need for 3 mo: ${n}`,

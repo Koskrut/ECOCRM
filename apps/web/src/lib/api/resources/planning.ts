@@ -261,6 +261,10 @@ export type UploadSnapshotResult = {
   rowsInFile: number;
   keptRows: number;
   skippedIrrelevant: number;
+  /** Stock cells whose key is a 1C code with no product card. */
+  skippedPartRows?: number;
+  skippedPartCodeCount?: number;
+  skippedPartCodes?: string[];
   relevantSkuCount: number;
   unresolvedSku: string[];
   unresolvedWarehouses: string[];

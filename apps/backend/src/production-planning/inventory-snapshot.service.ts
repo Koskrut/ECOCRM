@@ -35,6 +35,126 @@ export function snapshotSkuKey(value: string): string {
   return normalizeSnapshotSku(value).toLowerCase();
 }
 
+/**
+ * Lookup keys for one stock cell.
+ * An integer 1C code also matches without leading zeros and without a trailing `.0`.
+ * Articles such as `07.040` stay as written.
+ */
+export function planningCodeLookupKeys(value: string): string[] {
+  const key = snapshotSkuKey(value);
+  if (!key) return [];
+  const keys = new Set<string>([key]);
+  if (/^\d+(?:\.0+)?$/.test(key)) {
+    const asInt = String(Math.trunc(Number(key)));
+    keys.add(asInt);
+    keys.add(asInt.replace(/^0+/, "") || "0");
+  }
+  return [...keys];
+}
+
+/** Integer 1C nomenclature code (3–12 digits). Articles and warehouse labels are not codes. */
+export function canonicalNomenclatureCode(value: string): string | null {
+  const key = snapshotSkuKey(value);
+  if (!/^\d+(?:\.0+)?$/.test(key)) return null;
+  const asInt = String(Math.trunc(Number(key))).replace(/^0+/, "") || "0";
+  return /^\d{3,12}$/.test(asInt) ? asInt : null;
+}
+
+export type PlanningIndexProduct = {
+  id: string;
+  sku: string;
+  externalCode?: string | null;
+  code1c?: string | null;
+};
+
+export function readProductCode1c(characteristics: unknown): string | null {
+  if (!characteristics || typeof characteristics !== "object" || Array.isArray(characteristics)) {
+    return null;
+  }
+  const raw = (characteristics as Record<string, unknown>).code_1c;
+  if (raw == null) return null;
+  const text = String(raw).trim();
+  return text.length > 0 ? text : null;
+}
+
+/**
+ * Active kits and BOM components.
+ * Article is indexed first, so it wins over another product's 1C code.
+ * Then Product.externalCode and characteristics.code_1c.
+ */
+export function buildPlanningProductIndex(products: PlanningIndexProduct[]): Map<string, string> {
+  const index = new Map<string, string>();
+  const add = (raw: string | null | undefined, id: string) => {
+    for (const key of planningCodeLookupKeys(raw ?? "")) {
+      if (!index.has(key)) index.set(key, id);
+    }
+  };
+  for (const product of products) add(product.sku, product.id);
+  for (const product of products) add(product.externalCode, product.id);
+  for (const product of products) add(product.code1c, product.id);
+  return index;
+}
+
+export function productIdForSnapshotSku(
+  skuNormalized: string,
+  index: Map<string, string>,
+): string | null {
+  for (const key of planningCodeLookupKeys(skuNormalized)) {
+    const id = index.get(key);
+    if (id) return id;
+  }
+  return null;
+}
+
+export const SKIPPED_PART_CODE_SAMPLE_LIMIT = 20;
+
+export type PartitionedSnapshotEntries<T> = {
+  kept: T[];
+  skippedIrrelevant: number;
+  /** Unpivoted cells whose key is a 1C code with no product card. */
+  skippedPartRows: number;
+  skippedPartCodeCount: number;
+  skippedPartCodes: string[];
+};
+
+/**
+ * Keep rows that match an article, externalCode, or code_1c.
+ * Numeric codes that match nothing are reported, not folded into skippedIrrelevant.
+ */
+export function partitionPlanningSnapshotEntries<T extends { skuNormalized: string }>(
+  entries: T[],
+  index: Map<string, string>,
+): PartitionedSnapshotEntries<T> {
+  const kept: T[] = [];
+  let skippedIrrelevant = 0;
+  let skippedPartRows = 0;
+  const seenCodes = new Set<string>();
+  const sample: string[] = [];
+  for (const entry of entries) {
+    if (productIdForSnapshotSku(entry.skuNormalized, index)) {
+      kept.push(entry);
+      continue;
+    }
+    const code = canonicalNomenclatureCode(entry.skuNormalized);
+    if (code) {
+      skippedPartRows += 1;
+      if (!seenCodes.has(code)) {
+        seenCodes.add(code);
+        if (sample.length < SKIPPED_PART_CODE_SAMPLE_LIMIT) sample.push(code);
+      }
+      continue;
+    }
+    skippedIrrelevant += 1;
+  }
+  return {
+    kept,
+    skippedIrrelevant,
+    skippedPartRows,
+    skippedPartCodeCount: seenCodes.size,
+    skippedPartCodes: sample,
+  };
+}
+
 export function filterPlanningRelevantEntries<T extends { skuNormalized: string }>(
   entries: T[],
   relevantSkus: Set<string>,
@@ -50,6 +170,20 @@ export function filterPlanningRelevantEntries<T extends { skuNormalized: string 
     }
   }
   return { kept, skippedIrrelevant };
+}
+
+function toPlanningIndexProduct(product: {
+  id: string;
+  sku: string;
+  externalCode: string | null;
+  characteristics: unknown;
+}): PlanningIndexProduct {
+  return {
+    id: product.id,
+    sku: product.sku,
+    externalCode: product.externalCode,
+    code1c: readProductCode1c(product.characteristics),
+  };
 }
 
 @Injectable()
@@ -76,13 +210,24 @@ export class InventorySnapshotService {
 
   private parseFlatSheet(rows: unknown[][]): SnapshotEntry[] {
     const headers = rows[0].map(normalizeHeader);
-    const skuIdx = headers.findIndex(
+    const articleIdx = headers.findIndex(
       (h) =>
         h === "артикул" ||
         h === "sku" ||
         h === "article" ||
-        h.includes("номенклатура.артикул"),
+        h.includes("номенклатура.артикул") ||
+        h.includes("артикул"),
     );
+    const codeIdx = headers.findIndex(
+      (h) =>
+        h === "код" ||
+        h.includes("код 1") ||
+        h.includes("код1") ||
+        h.includes("номенклатура.код") ||
+        h === "externalcode" ||
+        h === "external code",
+    );
+    const skuIdx = articleIdx >= 0 ? articleIdx : codeIdx;
     const qtyIdx = headers.findIndex(
       (h) =>
         h === "остаток" ||
@@ -109,7 +254,10 @@ export class InventorySnapshotService {
     for (let i = 1; i < rows.length; i++) {
       const row = rows[i];
       if (!Array.isArray(row)) continue;
-      const skuRaw = String(row[skuIdx] ?? "").trim();
+      let skuRaw = articleIdx >= 0 ? String(row[articleIdx] ?? "").trim() : "";
+      if (!normalizeSnapshotSku(skuRaw) && codeIdx >= 0) {
+        skuRaw = String(row[codeIdx] ?? "").trim();
+      }
       const skuNormalized = normalizeSnapshotSku(skuRaw);
       if (!skuNormalized) continue;
       const qty = parseSnapshotQty(row[qtyIdx]);
@@ -121,35 +269,28 @@ export class InventorySnapshotService {
   }
 
   /**
-   * Active kits and BOM components, keyed by lowercase article / 1C code.
-   * SKU wins over another product's external code when both normalize the same.
+   * Active kits and BOM components, keyed by article, externalCode, and code_1c.
+   * Article wins over another product's 1C code when both normalize the same.
    */
   async getPlanningProductIndex(): Promise<Map<string, string>> {
     const [kits, bomLines] = await Promise.all([
       this.prisma.product.findMany({
         where: { kind: ProductKind.KIT, isActive: true },
-        select: { id: true, sku: true, externalCode: true },
+        select: { id: true, sku: true, externalCode: true, characteristics: true },
       }),
       this.prisma.kitBomLine.findMany({
         where: { bom: { isActive: true } },
-        select: { component: { select: { id: true, sku: true, externalCode: true } } },
+        select: {
+          component: {
+            select: { id: true, sku: true, externalCode: true, characteristics: true },
+          },
+        },
       }),
     ]);
-    const index = new Map<string, string>();
-    const skus: Array<{ id: string; sku: string; externalCode: string | null }> = [];
-    for (const kit of kits) skus.push(kit);
-    for (const line of bomLines) skus.push(line.component);
-    for (const product of skus) {
-      const key = snapshotSkuKey(product.sku);
-      if (key) index.set(key, product.id);
-    }
-    for (const product of skus) {
-      const code = product.externalCode?.trim();
-      if (!code) continue;
-      const key = snapshotSkuKey(code);
-      if (key && !index.has(key)) index.set(key, product.id);
-    }
-    return index;
+    const products: PlanningIndexProduct[] = [];
+    for (const kit of kits) products.push(toPlanningIndexProduct(kit));
+    for (const line of bomLines) products.push(toPlanningIndexProduct(line.component));
+    return buildPlanningProductIndex(products);
   }
 
   async createStagedFromFile(params: {
@@ -167,10 +308,13 @@ export class InventorySnapshotService {
       );
     }
 
-    const { kept: filteredEntries, skippedIrrelevant } = filterPlanningRelevantEntries(
-      allEntries,
-      new Set(productByKey.keys()),
-    );
+    const {
+      kept: filteredEntries,
+      skippedIrrelevant,
+      skippedPartRows,
+      skippedPartCodeCount,
+      skippedPartCodes,
+    } = partitionPlanningSnapshotEntries(allEntries, productByKey);
     if (filteredEntries.length === 0) {
       throw new BadRequestException(
         `File has ${allEntries.length} rows, but none match planning kits or BOM components. Check BOM and product kinds.`,
@@ -227,7 +371,7 @@ export class InventorySnapshotService {
             return {
               skuRaw: e.skuNormalized,
               qty: e.qty,
-              productId: productByKey.get(snapshotSkuKey(e.skuNormalized)) ?? null,
+              productId: productIdForSnapshotSku(e.skuNormalized, productByKey),
               warehouseRaw,
               warehouseId: warehouseRaw ? (warehouseByRaw.get(warehouseRaw) ?? null) : null,
             };
@@ -238,7 +382,7 @@ export class InventorySnapshotService {
     });
 
     const unresolvedSku = entries
-      .filter((e) => !productByKey.has(snapshotSkuKey(e.skuNormalized)))
+      .filter((e) => !productIdForSnapshotSku(e.skuNormalized, productByKey))
       .map((e) => e.skuNormalized);
     const unresolvedWarehouses = entries
       .filter((e) => {
@@ -252,6 +396,9 @@ export class InventorySnapshotService {
       rowsInFile: allEntries.length,
       keptRows: entries.length,
       skippedIrrelevant,
+      skippedPartRows,
+      skippedPartCodeCount,
+      skippedPartCodes,
       relevantSkuCount: productByKey.size,
       unresolvedSku: Array.from(new Set(unresolvedSku)),
       unresolvedWarehouses: Array.from(new Set(unresolvedWarehouses)),

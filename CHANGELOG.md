@@ -4,7 +4,24 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.266**.)_
+_(планируемые изменения после **0.2.267**.)_
+
+## [0.2.267] — 2026-12-03
+
+### Summary
+
+Патч **0.2.267**: inventory snapshot planning матчить артикул **або** код 1С номенклатури; data-fill `externalCode`/`code_1c` для PART.
+
+### Changed
+
+- **1C stock pivot:** колонки артикул/код; артикул має пріоритет; lookup по `sku` → `Product.externalCode` → `characteristics.code_1c` (нормалізація integer-кодів без leading zeros / `.0`).
+- **Upload feedback:** окремий лічильник `skippedPartRows` / sample `skippedPartCodes` у KitBoard (деталі без коду в картці).
+- **Data migration:** `20261203140000_part_nomenclature_codes` — заповнює порожній `externalCode` (+ `code_1c` якщо порожній) для PART з унікальних пар артикул→код; kit-коди на PART не копіює.
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.267`**.
+- **Міграція:** `20261203140000_part_nomenclature_codes`. Після deploy: `prisma migrate deploy`.
 
 ## [0.2.266] — 2026-12-02
 

@@ -1097,6 +1097,10 @@ export const uk = {
       uploaded: (rows: number) => `Опубліковано рядків залишків: ${rows}`,
       uploadedSkipped: (rows: number, sku: number) =>
         `Опубліковано рядків залишків: ${rows}. Артикулів без картки товару: ${sku}`,
+      uploadedSkippedParts: (rows: number, partRows: number, sample: string, extra: number) =>
+        extra > 0
+          ? `Опубліковано рядків залишків: ${rows}. Пропущено рядків деталей без коду в картці: ${partRows}. Коди: ${sample} (+${extra})`
+          : `Опубліковано рядків залишків: ${rows}. Пропущено рядків деталей без коду в картці: ${partRows}. Коди: ${sample}`,
       unassigned: "Без складу",
       loadError: "Не вдалося завантажити виробництво",
       needHint: (n: number) => `потрібно на 3 міс.: ${n}`,

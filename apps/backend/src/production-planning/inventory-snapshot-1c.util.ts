@@ -47,6 +47,33 @@ function isTotalLabel(value: unknown): boolean {
   return h.includes("підсумок") || h.includes("итог") || h === "total" || h.includes("всего");
 }
 
+/** Pivot identity column: article wins over a 1C code when the sheet has both. */
+function pivotColumnKind(label: unknown): "article" | "code" | "total" | "blank" | "warehouse" {
+  const h = normalizeHeader(label);
+  if (!h) return "blank";
+  if (isTotalLabel(label)) return "total";
+  if (h === "sku" || h === "article" || h === "артикул" || h.includes("артикул")) return "article";
+  if (
+    h === "код" ||
+    h.includes("код 1") ||
+    h.includes("код1") ||
+    (h.includes("номенклатура") && h.includes("код"))
+  ) {
+    return "code";
+  }
+  return "warehouse";
+}
+
+function firstColumnOfKind(
+  header: unknown[],
+  kind: "article" | "code",
+): number {
+  for (let c = 0; c < header.length; c++) {
+    if (pivotColumnKind(header[c]) === kind) return c;
+  }
+  return -1;
+}
+
 export function findStockPivotHeaderRow(rows: unknown[][]): number | null {
   for (let i = 0; i < Math.min(rows.length, 40); i++) {
     const row = rows[i];
@@ -70,15 +97,38 @@ export function isOneCStockPivotSheet(rows: unknown[][]): boolean {
   return findStockPivotHeaderRow(rows) != null;
 }
 
+function readPivotRowKey(
+  row: unknown[],
+  articleCol: number,
+  codeCol: number,
+): { skuRaw: string; skuNormalized: string } | null {
+  const read = (col: number): { skuRaw: string; skuNormalized: string } | null => {
+    if (col < 0) return null;
+    const skuNormalized = normalizeSnapshotSku(row[col]);
+    if (!skuNormalized) return null;
+    return { skuRaw: String(row[col] ?? "").trim(), skuNormalized };
+  };
+  // Article column wins. A code is used only when that cell is empty.
+  return read(articleCol) ?? read(codeCol) ?? read(0);
+}
+
 export function parseOneCStockPivotSheet(rows: unknown[][]): SnapshotPivotEntry[] {
   const headerIdx = findStockPivotHeaderRow(rows);
   if (headerIdx == null) return [];
 
   const header = rows[headerIdx] as unknown[];
+  const articleCol = firstColumnOfKind(header, "article");
+  const codeCol = firstColumnOfKind(header, "code");
+  const identityCols = new Set<number>();
+  if (articleCol >= 0) identityCols.add(articleCol);
+  if (codeCol >= 0) identityCols.add(codeCol);
+  if (identityCols.size === 0) identityCols.add(0);
+
   const warehouseCols: Array<{ col: number; name: string }> = [];
-  for (let c = 1; c < header.length; c++) {
+  for (let c = 0; c < header.length; c++) {
+    if (identityCols.has(c)) continue;
     const label = String(header[c] ?? "").trim();
-    if (!label || isTotalLabel(label)) continue;
+    if (!label || isTotalLabel(label) || pivotColumnKind(header[c]) !== "warehouse") continue;
     warehouseCols.push({ col: c, name: label });
   }
   if (warehouseCols.length === 0) return [];
@@ -88,11 +138,11 @@ export function parseOneCStockPivotSheet(rows: unknown[][]): SnapshotPivotEntry[
     const row = rows[i];
     if (!Array.isArray(row)) continue;
 
-    const skuNormalized = normalizeSnapshotSku(row[0]);
-    if (!skuNormalized) continue;
-    if (isTotalLabel(skuNormalized)) continue;
+    const key = readPivotRowKey(row, articleCol, codeCol);
+    if (!key) continue;
+    if (isTotalLabel(key.skuNormalized)) continue;
 
-    const skuHeader = normalizeHeader(skuNormalized);
+    const skuHeader = normalizeHeader(key.skuNormalized);
     if (
       skuHeader.includes("кількість") ||
       skuHeader.includes("количество") ||
@@ -106,8 +156,8 @@ export function parseOneCStockPivotSheet(rows: unknown[][]): SnapshotPivotEntry[
       const qty = parseSnapshotQty(row[wh.col]);
       if (qty <= 0) continue;
       out.push({
-        skuRaw: String(row[0] ?? "").trim(),
-        skuNormalized,
+        skuRaw: key.skuRaw,
+        skuNormalized: key.skuNormalized,
         qty,
         warehouseRaw: wh.name,
       });

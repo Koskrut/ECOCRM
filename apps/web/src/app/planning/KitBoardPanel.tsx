@@ -369,10 +369,16 @@ export function KitBoardPanel() {
     try {
       const staged = await planningApi.uploadSnapshot(file);
       await planningApi.postSnapshot(staged.snapshot.id);
+      const partRows = staged.skippedPartRows ?? 0;
+      const partCodes = staged.skippedPartCodes ?? [];
+      const sample = partCodes.slice(0, 8);
+      const extra = Math.max(0, (staged.skippedPartCodeCount ?? partCodes.length) - sample.length);
       setUploadNote(
-        staged.unresolvedSku.length > 0
-          ? t.uploadedSkipped(staged.keptRows, staged.unresolvedSku.length)
-          : t.uploaded(staged.keptRows),
+        partRows > 0
+          ? t.uploadedSkippedParts(staged.keptRows, partRows, sample.join(", "), extra)
+          : staged.unresolvedSku.length > 0
+            ? t.uploadedSkipped(staged.keptRows, staged.unresolvedSku.length)
+            : t.uploaded(staged.keptRows),
       );
       setRefreshKey((key) => key + 1);
     } catch (e: unknown) {
