@@ -64,7 +64,7 @@ describe("RoutePlansService confirm / upsert reset", () => {
         updateMany: async () => ({ count: 0 }),
       },
     };
-    const svc = new RoutePlansService(prisma as never, {} as never);
+    const svc = new RoutePlansService(prisma as never, {} as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     await svc.upsertForDay(DATE, [VISIT_2, VISIT_1], actor());
     assert.deepEqual(updatePayload, { confirmedAt: null });
   });
@@ -106,7 +106,7 @@ describe("RoutePlansService confirm / upsert reset", () => {
         updateMany: async () => ({ count: 0 }),
       },
     };
-    const svc = new RoutePlansService(prisma as never, {} as never);
+    const svc = new RoutePlansService(prisma as never, {} as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     await svc.upsertForDay(DATE, [VISIT_1, VISIT_2], actor());
     assert.deepEqual(updatePayload, {});
   });
@@ -131,7 +131,7 @@ describe("RoutePlansService confirm / upsert reset", () => {
         findMany: async () => [],
       },
     };
-    const svc = new RoutePlansService(prisma as never, {} as never);
+    const svc = new RoutePlansService(prisma as never, {} as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     svc.getRouteGeometry = async () =>
       ({ source: "fallback", path: [], distanceKm: 1, durationMin: null }) as never;
     await assert.rejects(
@@ -175,7 +175,7 @@ describe("RoutePlansService confirm / upsert reset", () => {
         findMany: async () => [],
       },
     };
-    const svc = new RoutePlansService(prisma as never, {} as never);
+    const svc = new RoutePlansService(prisma as never, {} as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     svc.getRouteGeometry = async () =>
       ({
         source: "osrm",

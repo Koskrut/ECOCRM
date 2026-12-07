@@ -57,7 +57,7 @@ describe("RoutePlansService.snapGpsPathToRoads", () => {
       },
     };
 
-    const svc = new RoutePlansService({} as never, osrm as never);
+    const svc = new RoutePlansService({} as never, osrm as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     const result = await svc.snapGpsPathToRoads(points);
 
     assert.equal(routeLegCallsWithIntermediates, 0);
@@ -86,7 +86,7 @@ describe("RoutePlansService.snapGpsPathToRoads", () => {
       routeLeg: async () => null,
     };
 
-    const svc = new RoutePlansService({} as never, osrm as never);
+    const svc = new RoutePlansService({} as never, osrm as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     const result = await svc.snapGpsPathToRoads(points);
 
     assert.equal(result.distanceKm, chunkKm);
@@ -128,7 +128,7 @@ describe("RoutePlansService.snapGpsPathToRoads", () => {
       }),
     };
 
-    const svc = new RoutePlansService({} as never, osrm as never);
+    const svc = new RoutePlansService({} as never, osrm as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     const result = await svc.snapGpsPathToRoads(points);
 
     assert.equal(result.snapFailureReason, "gps_snap_loop_collapse");
@@ -152,7 +152,7 @@ describe("RoutePlansService.snapGpsPathToRoads", () => {
       routeLeg: async () => null,
     };
 
-    const svc = new RoutePlansService({} as never, osrm as never);
+    const svc = new RoutePlansService({} as never, osrm as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     const result = await svc.snapGpsPathToRoads(points);
 
     assert.ok(result.distanceKm != null);
@@ -222,7 +222,7 @@ describe("RoutePlansService.snapGpsPathToRoads", () => {
       },
     };
 
-    const svc = new RoutePlansService({} as never, osrm as never);
+    const svc = new RoutePlansService({} as never, osrm as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     const result = await svc.snapGpsPathToRoads(points);
 
     assert.equal(result.snapFailureReason, null);
@@ -258,7 +258,7 @@ describe("RoutePlansService.snapGpsPathToRoads", () => {
       routeLeg: async () => null,
     };
 
-    const svc = new RoutePlansService({} as never, osrm as never);
+    const svc = new RoutePlansService({} as never, osrm as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     const result = await svc.snapGpsPathToRoads(points);
 
     assert.equal(result.snapFailureReason, null);

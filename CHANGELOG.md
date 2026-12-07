@@ -4,7 +4,31 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.268**.)_
+_(планируемые изменения после **0.2.269**.)_
+
+## [0.2.269] — 2026-12-07
+
+### Summary
+
+Патч **0.2.269**: точки маршруту (пошта / школа / дім серед дня) без фейкових візитів — у геометрію й км палива, не в KPI візитів.
+
+### Added
+
+- **UserRoutePoint** + **RouteErrandStop** (окрема таблиця, не `RouteStop`): картки точок менеджера, денні зупинки з `completedAt` і GPS-перевіркою відмітки «був».
+- **API** `/route-errands` (+ BFF): CRUD точок, додати/зняти/complete/uncomplete на день; заморожені fuel-дні (SUBMITTED/APPROVED/PAID) блокують зміни.
+- **Геометрія / fuel:** completed errands зливаються з DONE-візитами по часу в fact road і перевірку GPS ≤ 1.35×; `visitCount` без змін; у snapshot — `errands` + warning `errand_gps_unverified`.
+- **Web:** блок точок у EmployeeModal; `DayErrandsPanel` на плані візитів; список точок у звіті палива.
+- **Mobile:** «Ще → Точки маршруту»; панель на «Сьогодні»; офлайн-черга `errandComplete`; окремий лічильник у fuel day.
+
+### Changed
+
+- **Fuel payout policy version** → `gps_primary_visits_fallback_v2` (автоперерахунок DRAFT/REJECTED).
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.269`** (mobile UI — нова EAS-збірка).
+- **Міграція:** `20261207180000_route_errand_stops`. Після deploy: `prisma migrate deploy`.
+- Після викату: `npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=YYYY-MM-01 --to=YYYY-MM-DD --drafts-only --apply` для чернеток поточного місяця.
 
 ## [0.2.268] — 2026-12-07
 

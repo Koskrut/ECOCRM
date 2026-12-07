@@ -15,6 +15,7 @@ import {
   type RouteGeometryResult,
 } from "@/lib/api";
 import { apiHttp } from "@/lib/api/client";
+import { DayErrandsPanel } from "@/components/visits/DayErrandsPanel";
 import { RouteLayerControls, routeSourceLabel, type RouteLayerKey } from "@/components/visits/RouteLayerControls";
 import { VisitsRouteMap } from "@/components/visits/VisitsRouteMap";
 import { Check, ChevronDown, ChevronUp, Save } from "lucide-react";
@@ -2524,6 +2525,16 @@ function VisitsPageContent() {
         >
           <div className="shrink-0 border-b border-zinc-200 px-3 py-2">
             <div className="flex flex-col gap-2">
+              {planOwnerOpts && !showMultiOwnerDay ? (
+                <DayErrandsPanel
+                  date={dateParam}
+                  ownerId={planOwnerOpts.ownerId}
+                  canComplete={Boolean(myUserId && planOwnerOpts.ownerId === myUserId)}
+                  onChanged={() => {
+                    void loadGeometryBundle();
+                  }}
+                />
+              ) : null}
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-zinc-900">Карта</div>
                 {routePlan && routePlan.stops?.length ? (

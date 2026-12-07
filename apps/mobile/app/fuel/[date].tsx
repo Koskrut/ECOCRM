@@ -82,6 +82,18 @@ type FuelDayResponse = {
   compensationFactKind?: "planned" | "fact_gps" | "fact_visits" | "none";
   refuels?: FuelRefuelEntry[];
   refuelTotals?: FuelRefuelTotals;
+  completedVisitCount?: number;
+  completedErrandCount?: number;
+  errands?: Array<{
+    id: string;
+    kind: "POINT" | "HOME";
+    label: string;
+    addressText: string | null;
+    completedAt: string | null;
+    lat: number;
+    lng: number;
+    completeGpsVerification: string | null;
+  }>;
 };
 
 function RefuelReceiptThumb({ id, token }: { id: string; token: string | null }) {
@@ -482,6 +494,11 @@ export default function FuelDayScreen() {
             />
 
             <Text style={[theme.typography.section, { marginBottom: theme.spacing.sm }]}>{t("fuel.routeFact")}</Text>
+            <Text style={[theme.typography.caption, { color: theme.colors.textMuted, marginBottom: theme.spacing.sm }]}>
+              {t("routePoints.todayTitle")}: {data?.completedErrandCount ?? data?.errands?.length ?? 0}
+              {" · "}
+              visits: {data?.completedVisitCount ?? data?.breakdown?.length ?? 0}
+            </Text>
             {(data?.breakdown ?? []).map((v, i) => (
               <Card key={v.id} style={{ marginBottom: theme.spacing.sm }}>
                 <View style={styles.visitRow}>
@@ -501,6 +518,18 @@ export default function FuelDayScreen() {
                     </Text>
                   </View>
                 </View>
+              </Card>
+            ))}
+            {(data?.errands ?? []).map((e) => (
+              <Card key={e.id} style={{ marginBottom: theme.spacing.sm }}>
+                <Text style={theme.typography.bodyMedium}>
+                  {e.label}
+                  {e.kind === "HOME" ? " · home" : ""}
+                </Text>
+                <Text style={[theme.typography.caption, { color: theme.colors.textMuted, marginTop: 2 }]}>
+                  {e.addressText || `${e.lat.toFixed(5)}, ${e.lng.toFixed(5)}`}
+                  {e.completeGpsVerification ? ` · GPS: ${e.completeGpsVerification}` : ""}
+                </Text>
               </Card>
             ))}
 

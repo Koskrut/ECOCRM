@@ -7,6 +7,7 @@ export type OfflineJobKind =
   | "visitStart"
   | "visitComplete"
   | "visitLogAdHoc"
+  | "errandComplete"
   | "taskComplete"
   | "taskUpdate"
   | "shiftSamplesBatch";
@@ -103,6 +104,16 @@ async function runJob(job: OfflineJob, token: string): Promise<void> {
     case "visitLogAdHoc": {
       const body = (job.payload.body ?? {}) as Record<string, unknown>;
       await apiFetch("/visits/log-ad-hoc", {
+        method: "POST",
+        body: JSON.stringify(body),
+        token,
+      });
+      return;
+    }
+    case "errandComplete": {
+      const errandId = String(job.payload.errandId ?? "");
+      const body = (job.payload.body ?? {}) as Record<string, unknown>;
+      await apiFetch(`/route-errands/${encodeURIComponent(errandId)}/complete`, {
         method: "POST",
         body: JSON.stringify(body),
         token,

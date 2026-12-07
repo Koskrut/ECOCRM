@@ -3976,6 +3976,7 @@ export const en = {
       gps_ended_before_last_visit: "GPS ended before last visit",
       gps_implausibly_short_vs_visits: "GPS too short vs visits",
       gps_implausibly_long_vs_visits: "GPS too long vs visits",
+      errand_gps_unverified: "Route stop without GPS verify (still counted in km)",
       gps_track_too_short: "Track too short",
       insufficient_gps_samples: "Too few GPS samples. Paid by the visit road.",
       no_tracking_shift: "Shift tracking was off. Paid by the visit road.",

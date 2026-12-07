@@ -13,6 +13,7 @@ import { getUserFriendlyApiError } from "@/lib/api/errors";
 import { apiHttp } from "../../lib/api/client";
 import { usersApi, type User, type UserRole } from "@/lib/api/resources/users";
 import { formatDateTime } from "@/lib/crmDatetime";
+import { EmployeeRoutePointsSection } from "./EmployeeRoutePointsSection";
 import { RouteAddressInput } from "./RouteAddressInput";
 import { useRouteAddressField } from "./useRouteAddressField";
 
@@ -873,6 +874,15 @@ export function EmployeeModal({
           </div>
         </details>
       </EntitySection>
+
+      {mode === "edit" && userId ? (
+        <EmployeeRoutePointsSection
+          ownerId={userId}
+          mapsApiKey={mapsApiKey}
+          mapsHint={mapsHint}
+          disabled={saving}
+        />
+      ) : null}
 
       <EntitySection title={t.reportsTo}>
         <p className="text-xs text-zinc-500">{t.reportsToHint}</p>

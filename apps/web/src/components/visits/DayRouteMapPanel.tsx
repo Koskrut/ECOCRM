@@ -27,12 +27,17 @@ function stopMarkersFromWaypoints(
   waypoints: NonNullable<RouteGeometryLayer["waypoints"]> | undefined,
 ): Array<{ lat: number; lng: number; label: string; title?: string }> {
   if (!waypoints?.length) return [];
-  return waypoints.map((wp, i) => ({
-    lat: wp.lat,
-    lng: wp.lng,
-    label: String(i + 1),
-    title: wp.label?.trim() || undefined,
-  }));
+  let visitN = 0;
+  return waypoints.map((wp) => {
+    const isErrand = Boolean((wp as { errandStopId?: string | null }).errandStopId);
+    if (!isErrand) visitN += 1;
+    return {
+      lat: wp.lat,
+      lng: wp.lng,
+      label: isErrand ? "•" : String(visitN),
+      title: wp.label?.trim() || (isErrand ? "Точка маршруту" : undefined),
+    };
+  });
 }
 
 function defaultLayers(mode: "default" | "history"): Record<RouteLayerKey, boolean> {

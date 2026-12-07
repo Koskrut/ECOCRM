@@ -272,6 +272,7 @@ export default function MoreScreen() {
 
             <SectionTitle title={t("more.fuel")} />
             <ListItem title={t("more.fuelReports")} onPress={() => router.push("/fuel")} />
+            <ListItem title={t("more.routePoints")} onPress={() => router.push("/route-points")} />
           </>
         ) : (
           <View

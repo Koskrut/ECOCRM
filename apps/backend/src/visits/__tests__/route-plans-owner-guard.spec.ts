@@ -59,7 +59,7 @@ function makePrisma(opts: {
 describe("RoutePlansService owner guard", () => {
   it("upsertForDay rejects foreign visitIds", async () => {
     const prisma = makePrisma({ ownedVisitIds: [VISIT_A1, VISIT_A2] });
-    const svc = new RoutePlansService(prisma as never, {} as never);
+    const svc = new RoutePlansService(prisma as never, {} as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
 
     await assert.rejects(
       () => svc.upsertForDay("2026-07-10", [VISIT_A1, VISIT_B1], actor(OWNER_A)),
@@ -80,7 +80,7 @@ describe("RoutePlansService owner guard", () => {
       created.push(...data.map((d) => d.visitId));
       return { count: data.length };
     };
-    const svc = new RoutePlansService(prisma as never, {} as never);
+    const svc = new RoutePlansService(prisma as never, {} as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
 
     const result = await svc.upsertForDay(
       "2026-07-10",
@@ -123,7 +123,7 @@ describe("RoutePlansService owner guard", () => {
       return { count: where.id.in.length };
     };
 
-    const svc = new RoutePlansService(prisma as never, {} as never);
+    const svc = new RoutePlansService(prisma as never, {} as never, { loadCompletedErrandsForDay: async () => [], loadPlannedErrandsForDay: async () => [] } as never);
     const plan = await svc.getForDay("2026-07-10", actor(OWNER_A));
     assert.ok(plan);
     assert.deepEqual(deletedIds, ["stop-foreign"]);

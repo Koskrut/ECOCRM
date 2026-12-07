@@ -41,6 +41,33 @@ function carDay(partial: Partial<CompensationPayoutInput>): CompensationPayoutIn
 }
 
 describe("selectCompensationPayout gps primary", () => {
+  it("errand-stretched visit road keeps a longer GPS track under 1.35×", () => {
+    // 60/40 = 1.5 → reject; with errand road 52 km, 60/52 ≈ 1.15 → accept GPS.
+    const withoutErrand = selectCompensationPayout(
+      carDay({
+        plannedKm: 40,
+        visitRouteKm: 40,
+        snappedTrackDistanceKm: 60,
+        planVisitIds: ["a", "b"],
+        doneVisitIds: ["a", "b"],
+      }),
+    );
+    assert.equal(withoutErrand.kind, "fact_visits");
+    assert.ok(withoutErrand.warnings.includes("gps_implausibly_long_vs_visits"));
+
+    const withErrand = selectCompensationPayout(
+      carDay({
+        plannedKm: 40,
+        visitRouteKm: 52,
+        snappedTrackDistanceKm: 60,
+        planVisitIds: ["a", "b"],
+        doneVisitIds: ["a", "b"],
+      }),
+    );
+    assert.equal(withErrand.kind, "fact_gps");
+    assert.equal(withErrand.compensationKm, 60);
+  });
+
   it("WALK_TRANSIT → none even with a whole track", () => {
     const r = selectCompensationPayout(
       carDay({

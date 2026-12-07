@@ -58,6 +58,7 @@ import {
 import { resolveSingleOwnerId } from "./visits-owner-scope";
 import { gpsTrackPathDistanceKm } from "../field/gps-sample-filter";
 import { kyivCalendarDayYmd, kyivDayBounds } from "../crm-timezone";
+import { RouteErrandsService } from "./route-errands.service";
 
 export type RoutePlanScopeOpts = {
   /** @deprecated Ignored — legacy Google traffic flag. */
@@ -82,7 +83,57 @@ export class RoutePlansService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly osrm: OsrmRoutingService,
+    private readonly routeErrands: RouteErrandsService,
   ) {}
+
+  /**
+   * Merge DONE visits and completed errands by completion time for fact road / fuel.
+   */
+  private mergeFactWaypointsByTime(
+    visits: Array<{
+      coords: LatLng;
+      wp: RouteGeometryWaypoint;
+      completedAt: Date | null;
+      endsAt?: Date | null;
+      startsAt?: Date | null;
+    }>,
+    errands: Array<{
+      id: string;
+      label: string;
+      lat: number;
+      lng: number;
+      completedAt: Date;
+    }>,
+  ): { points: LatLng[]; waypoints: RouteGeometryWaypoint[] } {
+    type Timed = {
+      t: number;
+      coords: LatLng;
+      wp: RouteGeometryWaypoint;
+    };
+    const timed: Timed[] = [];
+    for (const v of visits) {
+      const t = (v.completedAt ?? v.endsAt ?? v.startsAt)?.getTime() ?? 0;
+      timed.push({ t, coords: v.coords, wp: v.wp });
+    }
+    for (const e of errands) {
+      timed.push({
+        t: e.completedAt.getTime(),
+        coords: { lat: e.lat, lng: e.lng },
+        wp: {
+          lat: e.lat,
+          lng: e.lng,
+          label: e.label,
+          visitId: null,
+          errandStopId: e.id,
+        },
+      });
+    }
+    timed.sort((a, b) => a.t - b.t);
+    return {
+      points: timed.map((x) => x.coords),
+      waypoints: timed.map((x) => x.wp),
+    };
+  }
 
   private async resolveOwner(actor: AuthUser, requestedOwnerId?: string): Promise<string> {
     return resolveSingleOwnerId(this.prisma, actor, requestedOwnerId);
@@ -453,8 +504,20 @@ export class RoutePlansService {
       .map((v) => ({ visit: v, coords: effectiveVisitLatLng(v) }))
       .filter((x): x is { visit: (typeof done)[0]; coords: { lat: number; lng: number } } => x.coords != null);
 
+    const errands = await this.routeErrands.loadCompletedErrandsForDay(ownerId, date);
+    const merged = this.mergeFactWaypointsByTime(
+      ordered.map((x) => ({
+        coords: x.coords,
+        wp: { lat: x.coords.lat, lng: x.coords.lng, visitId: x.visit.id },
+        completedAt: x.visit.completedAt,
+        endsAt: x.visit.endsAt,
+        startsAt: x.visit.startsAt,
+      })),
+      errands,
+    );
+
     const shiftAnchors = await this.loadShiftDayAnchors(ownerId, date);
-    const visitPoints = ordered.map((x) => x.coords);
+    const visitPoints = merged.points;
     const resolved = resolveFactRouteGeometry(visitPoints, shiftAnchors);
     if (!resolved) {
       return { distanceKm: null, durationMin: null, source: "none" };
@@ -773,14 +836,19 @@ export class RoutePlansService {
     if (ownedStops.length === 0) {
       throw new BadRequestException("No route plan for this date");
     }
-    const points = ownedStops
+    const visitPoints = ownedStops
       .map((s) => effectiveVisitLatLng(s.visit))
       .filter((c): c is { lat: number; lng: number } => c != null);
-    if (points.length !== ownedStops.length) {
+    if (visitPoints.length !== ownedStops.length) {
       throw new BadRequestException(
         "Some visits in the route have no coordinates (lat/lng)",
       );
     }
+    const errandPts = (await this.routeErrands.loadPlannedErrandsForDay(ownerId, date)).map((e) => ({
+      lat: e.lat,
+      lng: e.lng,
+    }));
+    const points = [...visitPoints, ...errandPts];
     if (points.length === 0) {
       throw new BadRequestException("No visits with coordinates in route");
     }
@@ -1331,6 +1399,26 @@ export class RoutePlansService {
     };
   }
 
+  private async appendPlannedErrands(
+    ownerId: string,
+    date: Date,
+    base: { points: LatLng[]; waypoints: RouteGeometryWaypoint[] },
+  ): Promise<{ points: LatLng[]; waypoints: RouteGeometryWaypoint[] }> {
+    const errands = await this.routeErrands.loadPlannedErrandsForDay(ownerId, date);
+    if (errands.length === 0) return base;
+    const extraWp: RouteGeometryWaypoint[] = errands.map((e) => ({
+      lat: e.lat,
+      lng: e.lng,
+      label: e.label,
+      visitId: null,
+      errandStopId: e.id,
+    }));
+    return {
+      points: [...base.points, ...extraWp],
+      waypoints: [...base.waypoints, ...extraWp],
+    };
+  }
+
   private async loadPlannedVisitPoints(
     ownerId: string,
     date: Date,
@@ -1419,7 +1507,10 @@ export class RoutePlansService {
         })
         .filter(Boolean) as { coords: LatLng; wp: RouteGeometryWaypoint }[];
       if (rows.length > 0) {
-        return { points: rows.map((r) => r.coords), waypoints: rows.map((r) => r.wp) };
+        return this.appendPlannedErrands(ownerId, date, {
+          points: rows.map((r) => r.coords),
+          waypoints: rows.map((r) => r.wp),
+        });
       }
     }
 
@@ -1450,7 +1541,10 @@ export class RoutePlansService {
         return { coords, wp: { lat: coords.lat, lng: coords.lng, label, visitId: v.id } };
       })
       .filter(Boolean) as { coords: LatLng; wp: RouteGeometryWaypoint }[];
-    return { points: rows.map((r) => r.coords), waypoints: rows.map((r) => r.wp) };
+    return this.appendPlannedErrands(ownerId, date, {
+      points: rows.map((r) => r.coords),
+      waypoints: rows.map((r) => r.wp),
+    });
   }
 
   private async loadFactVisitPoints(ownerId: string, date: Date) {
@@ -1477,7 +1571,7 @@ export class RoutePlansService {
       },
       orderBy: [{ completedAt: "asc" }, { endsAt: "asc" }, { startsAt: "asc" }],
     });
-    const rows = done
+    const visitRows = done
       .map((v) => {
         const coords = effectiveVisitLatLng(v);
         if (!coords) return null;
@@ -1488,10 +1582,23 @@ export class RoutePlansService {
             : null) ||
           v.company?.name ||
           null;
-        return { coords, wp: { lat: coords.lat, lng: coords.lng, label, visitId: v.id } };
+        return {
+          coords,
+          wp: { lat: coords.lat, lng: coords.lng, label, visitId: v.id } satisfies RouteGeometryWaypoint,
+          completedAt: v.completedAt,
+          endsAt: v.endsAt,
+          startsAt: v.startsAt,
+        };
       })
-      .filter(Boolean) as { coords: LatLng; wp: RouteGeometryWaypoint }[];
-    return { points: rows.map((r) => r.coords), waypoints: rows.map((r) => r.wp) };
+      .filter(Boolean) as Array<{
+      coords: LatLng;
+      wp: RouteGeometryWaypoint;
+      completedAt: Date | null;
+      endsAt: Date | null;
+      startsAt: Date | null;
+    }>;
+    const errands = await this.routeErrands.loadCompletedErrandsForDay(ownerId, date);
+    return this.mergeFactWaypointsByTime(visitRows, errands);
   }
 
   private async loadFactVisitsForContradiction(
@@ -1556,7 +1663,7 @@ export class RoutePlansService {
       },
       orderBy: [{ completedAt: "asc" }, { endsAt: "asc" }, { startsAt: "asc" }],
     });
-    return done
+    const visitRows = done
       .map((v) => {
         const coords = effectiveVisitLatLng(v);
         if (!coords) return null;
@@ -1582,6 +1689,31 @@ export class RoutePlansService {
       endsAt: Date | null;
       startsAt: Date | null;
     }>;
+    const errands = await this.routeErrands.loadCompletedErrandsForDay(ownerId, date);
+    const merged = this.mergeFactWaypointsByTime(visitRows, errands);
+    // Hybrid GPS windows still need per-leg timestamps; map merged waypoints back.
+    const byVisitId = new Map(visitRows.map((v) => [v.wp.visitId!, v]));
+    const byErrandId = new Map(errands.map((e) => [e.id, e]));
+    return merged.waypoints.map((wp) => {
+      if (wp.visitId) {
+        const v = byVisitId.get(wp.visitId)!;
+        return {
+          coords: wp,
+          wp,
+          completedAt: v.completedAt,
+          endsAt: v.endsAt,
+          startsAt: v.startsAt,
+        };
+      }
+      const e = byErrandId.get(wp.errandStopId!)!;
+      return {
+        coords: wp,
+        wp,
+        completedAt: e.completedAt,
+        endsAt: null,
+        startsAt: null,
+      };
+    });
   }
 
   private filterTrackedSamplesInWindow(
@@ -2154,7 +2286,7 @@ export class RoutePlansService {
     const ownerId = await this.resolveOwner(actor, opts?.ownerId);
     const date = this.parseDate(dateStr);
 
-    const [planned, factVisits, factGps, factVisitsGps, shiftActive, anchors, planIncludesScheduled, gpsMeta, doneForContradiction, shiftMobility] =
+    const [planned, factVisits, factGps, factVisitsGps, shiftActive, anchors, planIncludesScheduled, gpsMeta, doneForContradiction, shiftMobility, plannedErrands, completedErrands] =
       await Promise.all([
         this.getRouteGeometry(dateStr, "planned", actor, opts),
         this.getRouteGeometry(dateStr, "fact_visits", actor, opts),
@@ -2166,6 +2298,8 @@ export class RoutePlansService {
         this.loadGpsTrack(ownerId, date),
         this.loadFactVisitsForContradiction(ownerId, date),
         this.loadShiftMobility(ownerId, date),
+        this.routeErrands.loadPlannedErrandsForDay(ownerId, date),
+        this.routeErrands.loadCompletedErrandsForDay(ownerId, date),
       ]);
 
     const snapFailureReason = factGps.quality.snapFailureReason ?? null;
@@ -2254,6 +2388,31 @@ export class RoutePlansService {
         (factGps.quality.hasTrackingEnabledShift ?? false) &&
         visitKm > gpsKm * 1.1);
 
+    const completedById = new Map(completedErrands.map((e) => [e.id, e]));
+    const errands = plannedErrands.map((e) => {
+      const done = completedById.get(e.id);
+      return {
+        id: e.id,
+        kind: e.kind as "POINT" | "HOME",
+        label: e.label,
+        lat: e.lat,
+        lng: e.lng,
+        position: e.position,
+        completedAt: e.completedAt?.toISOString() ?? null,
+        completeGpsVerification: done?.completeGpsVerification ?? null,
+      };
+    });
+    const unverifiedErrand = errands.some(
+      (e) =>
+        e.completedAt &&
+        e.completeGpsVerification &&
+        e.completeGpsVerification !== "VERIFIED" &&
+        e.completeGpsVerification !== "NEARBY_WARNING",
+    );
+    if (unverifiedErrand && !compensationWarnings.includes("errand_gps_unverified")) {
+      compensationWarnings.push("errand_gps_unverified");
+    }
+
     return {
       date: dateStr,
       ownerId,
@@ -2273,6 +2432,7 @@ export class RoutePlansService {
       mobilityMode: shiftMobility.mobilityMode,
       mobilityNote: shiftMobility.mobilityNote,
       shiftId: shiftMobility.shiftId,
+      errands,
     };
   }
 

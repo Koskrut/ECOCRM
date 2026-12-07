@@ -12,8 +12,13 @@ import * as XLSX from "xlsx";
 import type { AuthUser } from "../auth/auth.types";
 import { kyivCalendarDayKey, kyivCalendarDayYmd, kyivDayBounds } from "../crm-timezone";
 import { PrismaService } from "../prisma/prisma.service";
+import { RouteErrandsService } from "../visits/route-errands.service";
 import { RoutePlansService } from "../visits/route-plans.service";
-import type { FuelCalculationSnapshot, FuelVisitSnapshotRow } from "./field-fuel.types";
+import type {
+  FuelCalculationSnapshot,
+  FuelErrandSnapshotRow,
+  FuelVisitSnapshotRow,
+} from "./field-fuel.types";
 import { resolveTrackMetricsSource } from "./field-fuel.types";
 import {
   asFuelPricePerLiter,
@@ -78,6 +83,9 @@ type FuelDayView = {
   routableVisitCount: number;
   /** visitCount stored on the report. Frozen days keep this and do not rewrite km. */
   storedVisitCount: number | null;
+  /** Completed non-client errands (post/school/home) — not in visitCount. */
+  completedErrandCount: number;
+  errands: FuelErrandSnapshotRow[];
 };
 
 @Injectable()
@@ -85,6 +93,7 @@ export class FieldFuelService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly routePlans: RoutePlansService,
+    private readonly routeErrands: RouteErrandsService,
     @Inject(forwardRef(() => FieldFuelRefuelsService))
     private readonly refuels: FieldFuelRefuelsService,
   ) {}
@@ -404,7 +413,19 @@ export class FieldFuelService {
             : "fallback"
           : "none";
 
+    const completedErrands = await this.routeErrands.loadCompletedErrandsForDay(ownerId, date);
+    const errandRows: FuelErrandSnapshotRow[] = completedErrands.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      label: e.label,
+      addressText: e.addressText,
+      completedAt: e.completedAt.toISOString(),
+      lat: e.lat,
+      lng: e.lng,
+      completeGpsVerification: e.completeGpsVerification,
+    }));
     const snapshot = this.buildSnapshot(doneVisits, planVisitIds);
+    snapshot.errands = errandRows;
     snapshot.routableVisitCount = routableVisitCount;
     snapshot.plannedMetricsSource = plannedMetrics.source;
     snapshot.factMetricsSource = factVisitsMetrics.source;
@@ -478,6 +499,17 @@ export class FieldFuelService {
     });
     for (const w of [...payout.warnings, ...gpsWarnings, ...(geometryBundle.compensationWarnings ?? [])]) {
       if (!warnings.includes(w)) warnings.push(w);
+    }
+    if (
+      errandRows.some(
+        (e) =>
+          e.completeGpsVerification &&
+          e.completeGpsVerification !== "VERIFIED" &&
+          e.completeGpsVerification !== "NEARBY_WARNING",
+      ) &&
+      !warnings.includes("errand_gps_unverified")
+    ) {
+      warnings.push("errand_gps_unverified");
     }
     if (plannedAssessment.warning && !warnings.includes(plannedAssessment.warning)) {
       warnings.push(plannedAssessment.warning);
@@ -570,6 +602,8 @@ export class FieldFuelService {
       completedVisitCount: visitCount,
       routableVisitCount,
       storedVisitCount: visitCount,
+      completedErrandCount: errandRows.length,
+      errands: errandRows,
     };
   }
 
@@ -655,6 +689,10 @@ export class FieldFuelService {
       doneVisitIds,
       editable ? expectedDraftIds : liveVisitIds,
     );
+    const liveErrands = await this.routeErrands.loadCompletedErrandsForDay(ownerId, date);
+    const liveErrandIds = liveErrands.map((e) => e.id);
+    const storedErrandIds = (snapshot.errands ?? []).map((e) => e.id);
+    const errandSetStale = !sameVisitIdSet(storedErrandIds, liveErrandIds);
     const mobilityMode = geometryBundle.mobilityMode ?? "CAR";
     const { payout: livePayout } = this.resolveDayPayout({
       mobilityMode,
@@ -696,7 +734,12 @@ export class FieldFuelService {
     if (
       (report.compensationStatus === FuelCompensationStatus.DRAFT ||
         report.compensationStatus === FuelCompensationStatus.REJECTED) &&
-      (storedKind !== liveKind || kmStale || visitSetStale || priceStale || countStale)
+      (storedKind !== liveKind ||
+        kmStale ||
+        visitSetStale ||
+        errandSetStale ||
+        priceStale ||
+        countStale)
     ) {
       const actorForRecalc =
         ownerId === actor.id ? actor : await this.actorForOwner(ownerId);
@@ -732,8 +775,19 @@ export class FieldFuelService {
         compensationKm: report.compensationKm,
       },
     );
-    if (storedKind !== liveKind || kmStale || visitSetStale) {
+    if (storedKind !== liveKind || kmStale || visitSetStale || errandSetStale) {
       warnings.push("report_stale");
+    }
+    if (
+      liveErrands.some(
+        (e) =>
+          e.completeGpsVerification &&
+          e.completeGpsVerification !== "VERIFIED" &&
+          e.completeGpsVerification !== "NEARBY_WARNING",
+      ) &&
+      !warnings.includes("errand_gps_unverified")
+    ) {
+      warnings.push("errand_gps_unverified");
     }
     for (const note of fuelVisitCountNotes({
       compensationKm: report.compensationKm,
@@ -743,6 +797,17 @@ export class FieldFuelService {
     })) {
       if (!warnings.includes(note)) warnings.push(note);
     }
+
+    const errandRows: FuelErrandSnapshotRow[] = liveErrands.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      label: e.label,
+      addressText: e.addressText,
+      completedAt: e.completedAt.toISOString(),
+      lat: e.lat,
+      lng: e.lng,
+      completeGpsVerification: e.completeGpsVerification,
+    }));
 
     const refuelData = await this.refuels.listForDay(actor, dateStr, ownerId);
     return {
@@ -767,6 +832,8 @@ export class FieldFuelService {
       completedVisitCount,
       routableVisitCount,
       storedVisitCount,
+      completedErrandCount: errandRows.length,
+      errands: editable ? errandRows : (snapshot.errands ?? errandRows),
     };
   }
 
@@ -966,7 +1033,8 @@ export class FieldFuelService {
     hasRefuel: boolean;
   }> {
     const { dayStart, dayEnd } = this.kyivVisitWindow(dateStr);
-    const [shift, visit, refuel] = await Promise.all([
+    const dateKey = this.parseUtcDay(dateStr);
+    const [shift, visit, refuel, errand] = await Promise.all([
       this.prisma.fieldShift.findFirst({
         where: { ownerId, date: { gte: dayStart, lte: dayEnd } },
         select: { id: true },
@@ -986,8 +1054,16 @@ export class FieldFuelService {
         where: { ownerId, date: { gte: dayStart, lte: dayEnd } },
         select: { id: true },
       }),
+      this.prisma.routeErrandStop.findFirst({
+        where: { ownerId, date: dateKey, completedAt: { not: null } },
+        select: { id: true },
+      }),
     ]);
-    return { hasShift: shift != null, hasVisits: visit != null, hasRefuel: refuel != null };
+    return {
+      hasShift: shift != null,
+      hasVisits: visit != null || errand != null,
+      hasRefuel: refuel != null,
+    };
   }
 
   private async visitIdsFrozenOnOtherDays(

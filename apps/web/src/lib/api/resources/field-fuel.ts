@@ -19,6 +19,17 @@ export type FuelVisitBreakdownRow = {
   hasCoordinates: boolean;
 };
 
+export type FuelErrandBreakdownRow = {
+  id: string;
+  kind: "POINT" | "HOME";
+  label: string;
+  addressText: string | null;
+  completedAt: string | null;
+  lat: number;
+  lng: number;
+  completeGpsVerification: string | null;
+};
+
 export type RouteMetrics = {
   distanceKm: number | null;
   durationMin: number | null;
@@ -111,6 +122,9 @@ export type FuelDayResponse = {
   mobilityMode?: "CAR" | "WALK_TRANSIT";
   mobilityNote?: string | null;
   shiftId?: string | null;
+  completedVisitCount?: number;
+  completedErrandCount?: number;
+  errands?: FuelErrandBreakdownRow[];
 };
 
 export type FuelRangeDay = {

@@ -12,10 +12,11 @@ import {
 /** Snapshot marker so getOrCreateDay migrates DRAFT/REJECTED onto GPS payout. */
 export const FUEL_PAYOUT_POLICY = "gps_primary_visits_fallback";
 /**
- * Whole snapped GPS track, otherwise the closed-visit road. Plan km is display only.
+ * Whole snapped GPS track, otherwise the closed-visit+errand road. Plan km is display only.
  * Bump so DRAFT/REJECTED remigrate via getOrCreateDay. Frozen rows stay.
+ * v2: completed route errands (post/school/home) join the visits road.
  */
-export const FUEL_PAYOUT_POLICY_VERSION = "gps_primary_visits_fallback_v1";
+export const FUEL_PAYOUT_POLICY_VERSION = "gps_primary_visits_fallback_v2";
 
 /** Visit road of at least 2 km: a whole track is not shorter than half of it. */
 const TRACK_VS_VISITS_MIN_RATIO = 0.5;

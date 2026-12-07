@@ -10,6 +10,18 @@ export type FuelVisitSnapshotRow = {
   hasCoordinates: boolean;
 };
 
+/** Non-client day stop included in fact road (not counted in visitCount). */
+export type FuelErrandSnapshotRow = {
+  id: string;
+  kind: "POINT" | "HOME";
+  label: string;
+  addressText: string | null;
+  completedAt: string | null;
+  lat: number;
+  lng: number;
+  completeGpsVerification: string | null;
+};
+
 export type FuelRouteAnchorsSnapshot = {
   startLabel: string | null;
   endLabel: string | null;
@@ -25,6 +37,8 @@ export type FuelCompensationFactKind = "planned" | "fact_gps" | "fact_visits" | 
 
 export type FuelCalculationSnapshot = {
   visits: FuelVisitSnapshotRow[];
+  /** Completed errands that stretch the visits road / GPS sanity check. */
+  errands?: FuelErrandSnapshotRow[];
   plannedMetricsSource: string | null;
   /** Legacy: fact by completed visits order. */
   factMetricsSource: string | null;

@@ -121,7 +121,13 @@ export type RouteGeometryLayer = {
   /** Separate polylines after GPS reanchor (do not stitch Kyiv→Odessa). */
   paths?: RouteGeometryPoint[][];
   encodedPolyline?: string | null;
-  waypoints?: Array<{ lat: number; lng: number; label?: string | null; visitId?: string | null }>;
+  waypoints?: Array<{
+    lat: number;
+    lng: number;
+    label?: string | null;
+    visitId?: string | null;
+    errandStopId?: string | null;
+  }>;
   quality?: {
     sampleCount?: number;
     coverageRatio?: number | null;
@@ -167,6 +173,17 @@ export type RouteGeometryBundle = {
   factVisits: RouteGeometryLayer;
   factGps: RouteGeometryLayer;
   factVisitsGps?: RouteGeometryLayer;
+  /** Non-client day stops. Old clients ignore. */
+  errands?: Array<{
+    id: string;
+    kind: "POINT" | "HOME";
+    label: string;
+    lat: number;
+    lng: number;
+    position: number;
+    completedAt: string | null;
+    completeGpsVerification?: string | null;
+  }>;
 };
 
 export type VisitHistoryItem = Visit & {

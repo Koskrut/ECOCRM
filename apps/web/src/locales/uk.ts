@@ -3994,6 +3994,7 @@ export const uk = {
       gps_ended_before_last_visit: "GPS до останнього візиту",
       gps_implausibly_short_vs_visits: "GPS короткий vs візити",
       gps_implausibly_long_vs_visits: "GPS довгий vs візити",
+      errand_gps_unverified: "Точка маршруту без підтвердження GPS (все одно в км)",
       gps_track_too_short: "Трек занадто короткий",
       insufficient_gps_samples: "Замало точок GPS. Оплата за дорогою візитів.",
       no_tracking_shift: "Трекінг зміни вимкнений. Оплата за дорогою візитів.",

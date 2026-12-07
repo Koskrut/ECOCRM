@@ -738,6 +738,9 @@ model User {
   dayPlanOverridesUpdated    UserDayPlanOverride[] @relation("UserDayPlanOverrideUpdatedBy")
   dailyWorkPlans             DailyWorkPlan[]
   activitySessions           UserActivitySession[]
+  routePoints                UserRoutePoint[]
+  routePointAddressChanges   UserRoutePointAddressHistory[] @relation("RoutePointAddressChangedBy")
+  routeErrandStops           RouteErrandStop[]
 
   /**
    * LEAD: копія складських/замовлень сповіщень по команді (фаза 2).
@@ -1507,6 +1510,83 @@ model RouteStop {
   @@unique([routePlanId, position])
   @@unique([routePlanId, visitId])
   @@index([visitId])
+}
+
+/// Personal non-client route card (post office, school, …). Not a Visit — excluded from visit KPIs.
+model UserRoutePoint {
+  id          String    @id @default(cuid())
+  ownerId     String
+  label       String
+  addressText String?
+  lat         Float
+  lng         Float
+  radiusM     Int       @default(100)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  owner          User                           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  addressHistory UserRoutePointAddressHistory[]
+  errandStops    RouteErrandStop[]
+
+  @@index([ownerId, archivedAt])
+}
+
+/// Audit trail when a manager moves a route-point address.
+model UserRoutePointAddressHistory {
+  id              String   @id @default(cuid())
+  routePointId    String
+  fromAddressText String?
+  fromLat         Float
+  fromLng         Float
+  toAddressText   String?
+  toLat           Float
+  toLng           Float
+  changedAt       DateTime @default(now())
+  changedById     String?
+
+  routePoint UserRoutePoint @relation(fields: [routePointId], references: [id], onDelete: Cascade)
+  changedBy  User?          @relation("RoutePointAddressChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([routePointId, changedAt])
+}
+
+enum RouteErrandKind {
+  POINT
+  HOME
+}
+
+/// Day stop that is not a client visit (errand). Separate from RouteStop so saveRoutePlan cannot wipe it.
+model RouteErrandStop {
+  id                         String                @id @default(cuid())
+  ownerId                    String
+  /// Same calendar key as RoutePlan.date: YYYY-MM-DDT00:00:00.000Z of the Kyiv day.
+  date                       DateTime
+  kind                       RouteErrandKind
+  routePointId               String?
+  label                      String
+  addressText                String?
+  /// Coordinate snapshot at add/complete time (past days ignore later card edits).
+  lat                        Float
+  lng                        Float
+  radiusM                    Int                   @default(100)
+  /// Order among errands for the day (planned map / Google Maps append order).
+  position                   Int                   @default(0)
+  completedAt                DateTime?
+  completeGpsVerification    VisitGpsVerification?
+  completeGpsLat             Float?
+  completeGpsLng             Float?
+  completeGpsAccuracyM       Float?
+  completeDistanceToPlannedM Float?
+  createdAt                  DateTime              @default(now())
+  updatedAt                  DateTime              @updatedAt
+
+  owner      User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  routePoint UserRoutePoint? @relation(fields: [routePointId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId, date])
+  @@index([routePointId])
+  @@index([ownerId, date, completedAt])
 }
 
 model Lead {

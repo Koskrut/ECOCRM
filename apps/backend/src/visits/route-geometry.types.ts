@@ -40,6 +40,8 @@ export type RouteGeometryQuality = {
 export type RouteGeometryWaypoint = LatLng & {
   label?: string | null;
   visitId?: string | null;
+  /** Non-client day stop (post office / home mid-day). New field — old clients ignore. */
+  errandStopId?: string | null;
 };
 
 export type RouteGeometryResult = {
@@ -91,4 +93,15 @@ export type RouteGeometryBundle = {
   mobilityNote?: string | null;
   /** Latest FieldShift id for the day (for supervisor mobility PATCH). */
   shiftId?: string | null;
+  /** Day errands (post / school / home). New field — old clients ignore. */
+  errands?: Array<{
+    id: string;
+    kind: "POINT" | "HOME";
+    label: string;
+    lat: number;
+    lng: number;
+    position: number;
+    completedAt: string | null;
+    completeGpsVerification?: string | null;
+  }>;
 };

@@ -168,6 +168,10 @@ function RootLayoutNav() {
         <Stack.Screen name="fuel/index" options={{ title: t("fuel.title"), headerShown: true }} />
         <Stack.Screen name="fuel/[date]" options={{ title: t("fuel.day"), headerShown: true }} />
         <Stack.Screen name="fuel/profile" options={{ title: t("fuel.profile"), headerShown: true }} />
+        <Stack.Screen
+          name="route-points/index"
+          options={{ title: t("screens.routePoints"), headerShown: true }}
+        />
       </Stack>
     </ThemeProvider>
   );

@@ -5,6 +5,8 @@ import { ContactsModule } from "../contacts/contacts.module";
 import { PrismaModule } from "../prisma/prisma.module";
 import { RoutingModule } from "../routing/routing.module";
 import { SettingsModule } from "../settings/settings.module";
+import { RouteErrandsController } from "./route-errands.controller";
+import { RouteErrandsService } from "./route-errands.service";
 import { RoutePlansController } from "./route-plans.controller";
 import { RoutePlansService } from "./route-plans.service";
 import { RouteSessionsController } from "./route-sessions.controller";
@@ -18,9 +20,10 @@ import { VisitsService } from "./visits.service";
     VisitsController,
     RoutePlansController,
     RouteSessionsController,
+    RouteErrandsController,
   ],
-  providers: [VisitsService, RoutePlansService, RouteSessionsService],
-  exports: [RoutePlansService],
+  providers: [VisitsService, RoutePlansService, RouteSessionsService, RouteErrandsService],
+  exports: [RoutePlansService, RouteErrandsService],
 })
 export class VisitsModule {}
 

@@ -626,7 +626,44 @@ function DayDetailPanel({
           </section>
 
           <h3 className="mb-2 mt-2 text-sm font-semibold text-zinc-800">Маршрут за фактом (порядок завершення)</h3>
+          <p className="mb-2 text-xs text-zinc-500">
+            Візити: {data.completedVisitCount ?? data.breakdown.length}
+            {data.completedErrandCount != null && data.completedErrandCount > 0
+              ? ` · точки маршруту: ${data.completedErrandCount}`
+              : ""}
+          </p>
           <VisitBreakdownList rows={data.breakdown} />
+          {(data.errands?.length ?? 0) > 0 ? (
+            <div className="mt-3">
+              <h4 className="mb-1 text-xs font-semibold uppercase text-zinc-500">
+                Точки маршруту (не візити)
+              </h4>
+              <ul className="space-y-1.5">
+                {data.errands!.map((e) => (
+                  <li
+                    key={e.id}
+                    className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm"
+                  >
+                    <div className="font-medium text-zinc-900">
+                      {e.label}
+                      {e.kind === "HOME" ? (
+                        <span className="ml-1 text-xs font-normal text-zinc-400">· дім</span>
+                      ) : null}
+                    </div>
+                    <div className="text-xs text-zinc-500">
+                      {e.addressText || `${e.lat.toFixed(5)}, ${e.lng.toFixed(5)}`}
+                      {e.completedAt
+                        ? ` · ${new Date(e.completedAt).toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" })}`
+                        : ""}
+                      {e.completeGpsVerification
+                        ? ` · GPS: ${e.completeGpsVerification}`
+                        : ""}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </>
       ) : null}
 

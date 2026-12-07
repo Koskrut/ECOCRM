@@ -18,6 +18,7 @@ import { ReadyOrderRow } from "@/components/today/ReadyOrderRow";
 import { SectionHeader } from "@/components/today/SectionHeader";
 import { ShiftStatusCard } from "@/components/today/ShiftStatusCard";
 import { TrackingHealthBanner } from "@/components/today/TrackingHealthBanner";
+import { TodayErrandsPanel } from "@/components/today/TodayErrandsPanel";
 import { StatTiles, type StatTile } from "@/components/today/StatTiles";
 import { TodayHeader } from "@/components/today/TodayHeader";
 import { TeamVisitFilter } from "@/components/visit/TeamVisitFilter";
@@ -358,6 +359,10 @@ export default function TodayScreen() {
           onRestartTracking={() => void restartTracking()}
           onRestartShift={() => void restartShift()}
         />
+
+        {visitsEnabled && (!isTeamLead || !viewOwnerId || viewOwnerId === user?.id) ? (
+          <TodayErrandsPanel dateKey={dateKey} />
+        ) : null}
 
         {activeShift?.status === "ACTIVE" && activeShift.trackingEnabled ? (
           <TrackingHealthBanner

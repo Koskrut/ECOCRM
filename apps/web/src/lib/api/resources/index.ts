@@ -9,6 +9,7 @@ export * from "./manual-calling";
 export * from "./products";
 export * from "./tasks";
 export * from "./visits";
+export * from "./route-errands";
 export * from "./field-fuel";
 export * from "./field-shifts";
 export * from "./warehouses";
