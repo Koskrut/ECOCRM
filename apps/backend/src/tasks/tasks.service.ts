@@ -16,6 +16,7 @@ import type { ListTasksQueryDto } from "./dto/list-tasks-query.dto";
 import { buildTaskOverdueWhere, isTaskAttentionPreset } from "./tasks-attention.util";
 import { sortTasksByPriority } from "./tasks-priority-sort.util";
 import type { UpdateTaskDto } from "./dto/update-task.dto";
+import { taskAttachmentPublicSelect } from "./task-attachments.util";
 
 const TASK_INCLUDE = {
   assignee: { select: { id: true, fullName: true } },
@@ -30,7 +31,15 @@ const TASK_INCLUDE = {
       user: { select: { id: true, fullName: true } },
     },
   },
-  _count: { select: { comments: true } },
+  _count: { select: { comments: true, attachments: true } },
+} as const;
+
+const COMMENT_INCLUDE = {
+  author: { select: { id: true, fullName: true } },
+  attachments: {
+    orderBy: { createdAt: "asc" as const },
+    select: taskAttachmentPublicSelect,
+  },
 } as const;
 
 @Injectable()
@@ -58,6 +67,21 @@ export class TasksService {
     ) {
       throw new ForbiddenException("You can only access your own tasks or tasks you created");
     }
+  }
+
+  async requireAccessibleTask(taskId: string, actor: AuthUser | undefined) {
+    if (!actor) {
+      throw new BadRequestException("User is required");
+    }
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      include: { collaborators: { select: { userId: true } } },
+    });
+    if (!task) {
+      throw new NotFoundException("Task not found");
+    }
+    this.assertTaskAccess(task, actor);
+    return task;
   }
 
   private async resolveCollaboratorIds(
@@ -573,17 +597,22 @@ export class TasksService {
     const items = await this.prisma.taskComment.findMany({
       where: { taskId },
       orderBy: { createdAt: "asc" },
-      include: { author: { select: { id: true, fullName: true } } },
+      include: COMMENT_INCLUDE,
     });
     return { items };
   }
 
-  async addComment(taskId: string, body: string, actor: AuthUser | undefined) {
+  async addComment(
+    taskId: string,
+    body: string,
+    actor: AuthUser | undefined,
+    opts?: { allowEmpty?: boolean },
+  ) {
     if (!actor) {
       throw new BadRequestException("User is required");
     }
     const trimmed = body.trim();
-    if (!trimmed) {
+    if (!trimmed && !opts?.allowEmpty) {
       throw new BadRequestException("Comment body is required");
     }
     const task = await this.prisma.task.findUnique({
@@ -599,7 +628,7 @@ export class TasksService {
         authorId: actor.id,
         body: trimmed,
       },
-      include: { author: { select: { id: true, fullName: true } } },
+      include: COMMENT_INCLUDE,
     });
     return comment;
   }

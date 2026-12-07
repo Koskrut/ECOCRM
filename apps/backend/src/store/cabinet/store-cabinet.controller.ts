@@ -1,7 +1,19 @@
-import { Controller, Get, Post, Patch, Param, Query, Req, Body, UseGuards } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Param,
+  Query,
+  Req,
+  Body,
+  UseGuards,
+} from "@nestjs/common";
 import type { Request } from "express";
 import { ContactsService } from "../../contacts/contacts.service";
 import { StoreJwtGuard } from "../auth/store-jwt.guard";
+import { StoreCheckoutPaymentLinkService } from "../checkout/store-checkout-payment-link.service";
 import { StoreCabinetService } from "./store-cabinet.service";
 import { StoreTelegramLinkService } from "../telegram/store-telegram-link.service";
 import { UpdateMeDto } from "./dto/update-me.dto";
@@ -17,6 +29,7 @@ export class StoreCabinetController {
     private readonly cabinet: StoreCabinetService,
     private readonly telegramLink: StoreTelegramLinkService,
     private readonly contacts: ContactsService,
+    private readonly paymentLinks: StoreCheckoutPaymentLinkService,
   ) {}
 
   @Get("me/shipping-profiles")
@@ -24,6 +37,11 @@ export class StoreCabinetController {
     const contactId = req.customer!.contactId;
     const result = await this.contacts.listShippingProfiles(contactId, undefined);
     return result;
+  }
+
+  @Delete("me/shipping-profiles/:id")
+  async deleteShippingProfile(@Req() req: RequestWithCustomer, @Param("id") id: string) {
+    return this.contacts.deleteShippingProfile(req.customer!.contactId, id, undefined);
   }
 
   @Get("me")
@@ -38,6 +56,7 @@ export class StoreCabinetController {
       firstName: dto.firstName,
       lastName: dto.lastName,
       email: dto.email,
+      region: dto.region,
     });
   }
 
@@ -63,6 +82,11 @@ export class StoreCabinetController {
   @Get("orders/:id")
   async getOrder(@Req() req: RequestWithCustomer, @Param("id") id: string) {
     return this.cabinet.getOrderById(req.customer!.contactId, id);
+  }
+
+  @Post("orders/:id/payment-link")
+  async createOrderPaymentLink(@Req() req: RequestWithCustomer, @Param("id") id: string) {
+    return this.paymentLinks.createPaymentLinkForContact(id, req.customer!.contactId);
   }
 
   @Get("payments")

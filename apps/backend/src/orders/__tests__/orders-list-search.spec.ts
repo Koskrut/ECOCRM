@@ -105,6 +105,42 @@ test("orders.list: q includes product search via items.productNameSnapshot and p
     inner.some((c) => c.product?.name?.contains === "крышка"),
     "inner OR should match product.name",
   );
+  assert.ok(
+    inner.some((c) => c.product?.sku?.contains === "крышка"),
+    "inner OR should match product.sku",
+  );
+});
+
+test("orders.list: article query matches SKU and does not expand into phone/TTN digits", async () => {
+  const { service, findManyCalls } = createService();
+  await service.list({ q: "07.040" } as any);
+  const orList = extractSearchOr(findManyCalls[0]);
+  const itemsCond = orList.find((c) => c.items?.some?.OR);
+  const inner: any[] = itemsCond.items.some.OR;
+  assert.ok(
+    inner.some((c) => c.product?.sku?.contains === "07.040"),
+    "article search should match product.sku",
+  );
+  assert.ok(
+    inner.some((c) => c.product?.externalCode?.contains === "07.040"),
+    "article search should match product.externalCode",
+  );
+  const digitsCond = orList.find(
+    (c) => c.ttns?.some?.documentNumber?.contains === "07040",
+  );
+  assert.equal(digitsCond, undefined, "07.040 must not be searched as TTN digits 07040");
+});
+
+test("orders.list: compact article without a dot matches dotted SKU", async () => {
+  const { service, findManyCalls } = createService();
+  await service.list({ q: "07040" } as any);
+  const orList = extractSearchOr(findManyCalls[0]);
+  const itemsCond = orList.find((c) => c.items?.some?.OR);
+  const inner: any[] = itemsCond.items.some.OR;
+  assert.ok(
+    inner.some((c) => c.product?.sku?.contains === "07.040"),
+    "07040 should also match sku 07.040",
+  );
 });
 
 test("orders.list: q still preserves legacy orderNumber + client + company", async () => {

@@ -154,6 +154,18 @@ type OrderDetails = {
   id: string;
   orderNumber: string;
   orderSource?: "CRM" | "STORE" | null;
+  storeAttribution?: {
+    fromAds: boolean;
+    platform: string | null;
+    campaignName: string | null;
+    adSetName: string | null;
+    adName: string | null;
+    utmSource: string | null;
+    utmMedium: string | null;
+    utmCampaign: string | null;
+    utmContent: string | null;
+    fbclid: string | null;
+  } | null;
   parentOrderId?: string | null;
   parent?: { id: string; orderNumber: string } | null;
   children?: Array<{ id: string; orderNumber: string; orderStage?: string | null }>;
@@ -3614,6 +3626,38 @@ export function OrderModal({
                             : (order.orderSource ?? "—")}
                       </div>
                     </div>
+
+                    {order.storeAttribution ? (
+                      <div className="min-w-0">
+                        <div className="text-xs text-zinc-500">{t.visitSource}</div>
+                        <div className="mt-1 min-h-9 break-all leading-6 text-zinc-700">
+                          {order.storeAttribution.fromAds ? t.fromAds : t.organic}
+                        </div>
+                        {order.storeAttribution.campaignName ? (
+                          <div className="text-xs text-zinc-500">
+                            {t.visitCampaign}: {order.storeAttribution.campaignName}
+                          </div>
+                        ) : null}
+                        {order.storeAttribution.adSetName ? (
+                          <div className="text-xs text-zinc-500">
+                            {t.visitAdSet}: {order.storeAttribution.adSetName}
+                          </div>
+                        ) : null}
+                        {order.storeAttribution.adName ? (
+                          <div className="text-xs text-zinc-500">
+                            {t.visitAd}: {order.storeAttribution.adName}
+                          </div>
+                        ) : null}
+                        {!order.storeAttribution.campaignName &&
+                        (order.storeAttribution.utmSource || order.storeAttribution.utmCampaign) ? (
+                          <div className="text-xs text-zinc-500">
+                            {[order.storeAttribution.utmSource, order.storeAttribution.utmCampaign]
+                              .filter(Boolean)
+                              .join(" / ")}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
 
                     {shouldShowCompanyField ? (
                       <div className="min-w-0">

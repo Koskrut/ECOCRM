@@ -21,6 +21,8 @@ type Overview = {
   contactHours: number | null;
   paymentsFromLeads: number | null;
   paymentsInPeriod: number | null;
+  storePurchases: number;
+  storePurchaseValue: number | null;
   roi: number | null;
   roiState: "value" | "too_early" | "no_rate" | "no_spend";
   fxOk: boolean;
@@ -93,6 +95,14 @@ export default function MarketingOverviewPage() {
             />
             <Kpi label={t.paymentsFromLeads} value={data.paymentsFromLeads == null ? t.noRate : money(data.paymentsFromLeads, currency)} />
             <Kpi label={t.paymentsInPeriod} value={data.paymentsInPeriod == null ? t.noRate : money(data.paymentsInPeriod, currency)} />
+            <Kpi
+              label={t.storePurchases}
+              value={
+                data.storePurchaseValue == null
+                  ? `${data.storePurchases} · ${t.noRate}`
+                  : `${data.storePurchases} · ${money(data.storePurchaseValue, currency)}`
+              }
+            />
             <Kpi label={t.roi} value={roiText(data)} />
           </div>
           {data.tiles.length > 0 ? (

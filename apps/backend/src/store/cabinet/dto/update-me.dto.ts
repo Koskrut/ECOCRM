@@ -15,4 +15,9 @@ export class UpdateMeDto {
   @IsString()
   @MaxLength(255)
   email?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  region?: string | null;
 }

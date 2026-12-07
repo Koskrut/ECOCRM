@@ -12,6 +12,7 @@ import { apiHttp } from "@/lib/api/client";
 import { tasksApi, type Task, type TaskStatus } from "@/lib/api/resources/tasks";
 import { strings } from "@/locales";
 import { TaskActionsBar } from "./TaskActionsBar";
+import { TaskFilesSection } from "./TaskAttachments";
 import { TaskCommentsSection } from "./TaskCommentsSection";
 import {
   TaskEntityLinker,
@@ -301,6 +302,8 @@ export function TaskDetailModal({ taskId, initialTask, onClose, onChanged }: Pro
                 <p className="mt-0.5 whitespace-pre-wrap text-sm text-zinc-700">{task.body || "—"}</p>
               )}
             </div>
+
+            <TaskFilesSection taskId={task.id} />
 
             {!editing ? (
               <div className="border-b border-zinc-100 p-4">

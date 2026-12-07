@@ -42,7 +42,18 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-export function metaAudienceRow(person: NormalizedPerson, valueBased: boolean): (string | number)[] {
+/** Meta rejects a value-based row unless LOOKALIKE_VALUE is a finite number. Null becomes "". */
+export function hasLookalikeValue(person: NormalizedPerson): boolean {
+  return typeof person.value === "number" && Number.isFinite(person.value);
+}
+
+export function uploadableAudiencePeople(people: NormalizedPerson[], valueBased: boolean): NormalizedPerson[] {
+  if (!valueBased) return people;
+  return people.filter(hasLookalikeValue);
+}
+
+export function metaAudienceRow(person: NormalizedPerson, valueBased: boolean): (string | number)[] | null {
+  if (valueBased && !hasLookalikeValue(person)) return null;
   const row: (string | number)[] = [
     person.phone ? sha256Hex(person.phone) : "",
     person.email ? sha256Hex(person.email) : "",
@@ -50,7 +61,7 @@ export function metaAudienceRow(person: NormalizedPerson, valueBased: boolean): 
     person.lastName ? sha256Hex(person.lastName) : "",
     sha256Hex("ua"),
   ];
-  if (valueBased) row.push(person.value != null ? person.value : "");
+  if (valueBased && hasLookalikeValue(person)) row.push(person.value as number);
   return row;
 }
 
@@ -98,21 +109,26 @@ export function createMetaAudienceGraph(fetchImpl: typeof fetch = fetch): MetaAu
     },
 
     async replaceUsers(input) {
-      if (input.people.length === 0) {
-        throw new Error("Порожній список не замінюють");
+      const people = uploadableAudiencePeople(input.people, input.valueBased);
+      if (people.length === 0) {
+        if (input.people.length === 0) throw new Error("Порожній список не замінюють");
+        return 0;
       }
       const version = input.version || metaGraphApiVersion();
       const url = `https://graph.facebook.com/${version}/${encodeURIComponent(input.audienceId)}/usersreplace`;
       const schema = input.valueBased ? VALUE_SCHEMA : SCHEMA;
       const sessionId = Date.now() + Math.floor(Math.random() * 1000);
       let received = 0;
-      const total = input.people.length;
+      const total = people.length;
       const batches = Math.ceil(total / META_AUDIENCE_BATCH);
       for (let index = 0; index < batches; index += 1) {
-        const slice = input.people.slice(index * META_AUDIENCE_BATCH, (index + 1) * META_AUDIENCE_BATCH);
+        const slice = people.slice(index * META_AUDIENCE_BATCH, (index + 1) * META_AUDIENCE_BATCH);
         const payload = {
           schema,
-          data: slice.map((person) => metaAudienceRow(person, input.valueBased)),
+          data: slice.flatMap((person) => {
+            const row = metaAudienceRow(person, input.valueBased);
+            return row ? [row] : [];
+          }),
         };
         const session = {
           session_id: sessionId,

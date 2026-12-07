@@ -64,6 +64,18 @@ type Money = {
   paidAt: Date;
 };
 
+type StorePurchase = {
+  orderId: string;
+  orderNumber: string;
+  createdAt: Date;
+  platform: string;
+  campaignExternalId: string | null;
+  adSetExternalId: string | null;
+  adExternalId: string | null;
+  amount: number;
+  currency: string;
+};
+
 @Injectable()
 export class MarketingDashboardService {
   constructor(
@@ -90,7 +102,19 @@ export class MarketingDashboardService {
     const insightCount = await this.prisma.marketingInsightDaily.count({
       where: { platform: platform === "ALL" ? { in: [...AD_PLATFORMS] } : platform },
     });
-    const empty = connected.length === 0 ? "connect" : insightCount === 0 ? "collecting" : null;
+    const periodRange = periodBounds(period.from, period.to);
+    const storePurchaseCount = await this.prisma.orderAttribution.count({
+      where: {
+        countsTowardAds: true,
+        platform: platform === "ALL" ? { in: [...AD_PLATFORMS] } : platform,
+        order: {
+          orderSource: "STORE",
+          parentOrderId: null,
+          createdAt: { gte: periodRange.start, lt: periodRange.end },
+        },
+      },
+    });
+    const empty = connected.length === 0 ? "connect" : insightCount === 0 && storePurchaseCount === 0 ? "collecting" : null;
     const labels = await this.stageLabels();
     const audienceStale = empty
       ? false
@@ -115,6 +139,8 @@ export class MarketingDashboardService {
       contactHours: current.contactHours,
       paymentsFromLeads: current.paymentsFromLeads,
       paymentsInPeriod: current.paymentsInPeriod,
+      storePurchases: current.storePurchases,
+      storePurchaseValue: current.storePurchaseValue,
       roi: current.roi,
       roiState: current.roiState,
       fxOk: current.fxOk,
@@ -147,6 +173,9 @@ export class MarketingDashboardService {
     for (const lead of loaded.leads) {
       if (lead.campaignExternalId) keys.add(`${lead.platform}:${lead.campaignExternalId}`);
     }
+    for (const purchase of loaded.storePurchases) {
+      if (purchase.campaignExternalId) keys.add(`${purchase.platform}:${purchase.campaignExternalId}`);
+    }
     const items = [...keys]
       .filter((key) => key.split(":")[1])
       .map((key) => {
@@ -157,7 +186,10 @@ export class MarketingDashboardService {
         const leads = loaded.leads.filter(
           (lead) => lead.platform === campaignPlatform && lead.campaignExternalId === campaignExternalId,
         );
-        const metrics = this.metrics(period, windowDays, now, { ...loaded, insights, leads }, rates);
+        const storePurchases = loaded.storePurchases.filter(
+          (purchase) => purchase.platform === campaignPlatform && purchase.campaignExternalId === campaignExternalId,
+        );
+        const metrics = this.metrics(period, windowDays, now, { ...loaded, insights, leads, storePurchases }, rates);
         const campaign = entities.find(
           (entity) => entity.level === "CAMPAIGN" && entity.platform === campaignPlatform && entity.externalId === campaignExternalId,
         );
@@ -177,6 +209,8 @@ export class MarketingDashboardService {
           bad: metrics.bad,
           contactHours: metrics.contactHours,
           paymentsFromLeads: metrics.paymentsFromLeads,
+          storePurchases: metrics.storePurchases,
+          storePurchaseValue: metrics.storePurchaseValue,
           roi: metrics.roi,
           roiState: metrics.roiState,
           fxOk: metrics.fxOk,
@@ -209,11 +243,13 @@ export class MarketingDashboardService {
       const entity = entities.find((row) => row.level === "AD" && row.externalId === adId);
       const rows = insights.filter((row) => row.adExternalId === adId);
       const leadCount = loaded.leads.filter((lead) => lead.adExternalId === adId).length;
+      const purchaseCount = loaded.storePurchases.filter((purchase) => purchase.adExternalId === adId).length;
       return {
         externalId: adId,
         name: entity?.name || adId,
         status: this.delivery([entity?.deliveryStatus ?? "UNKNOWN"]),
         leads: leadCount,
+        purchases: purchaseCount,
         spendByCurrency: this.byCurrency(rows),
       };
     });
@@ -225,7 +261,15 @@ export class MarketingDashboardService {
         stage: labels[lead.status] ?? lead.status,
         status: lead.status,
       }));
-    return { ...summary, item: item ?? null, ads, leads };
+    const purchases = loaded.storePurchases
+      .filter((purchase) => purchase.platform === platform && purchase.campaignExternalId === externalId)
+      .map((purchase) => ({
+        orderId: purchase.orderId,
+        orderNumber: purchase.orderNumber,
+        amount: purchase.amount,
+        currency: purchase.currency,
+      }));
+    return { ...summary, item: item ?? null, ads, leads, purchases };
   }
 
   private async load(from: string, to: string, platform: PlatformFilter) {
@@ -294,15 +338,55 @@ export class MarketingDashboardService {
       currency: row.currency,
       paidAt: row.paidAt,
     }));
+    const purchaseRows = await this.prisma.orderAttribution.findMany({
+      where: {
+        countsTowardAds: true,
+        platform: platformWhere,
+        order: {
+          orderSource: "STORE",
+          parentOrderId: null,
+          createdAt: { gte: bounds.start, lt: bounds.end },
+        },
+      },
+      select: {
+        platform: true,
+        campaignExternalId: true,
+        adSetExternalId: true,
+        adExternalId: true,
+        order: { select: { id: true, orderNumber: true, totalAmount: true, currency: true, createdAt: true } },
+      },
+    });
+    const storePurchases: StorePurchase[] = purchaseRows.flatMap((row) => {
+      if (!row.platform || row.platform === "OTHER") return [];
+      return [
+        {
+          orderId: row.order.id,
+          orderNumber: row.order.orderNumber,
+          createdAt: row.order.createdAt,
+          platform: row.platform,
+          campaignExternalId: row.campaignExternalId,
+          adSetExternalId: row.adSetExternalId,
+          adExternalId: row.adExternalId,
+          amount: Number(row.order.totalAmount ?? 0),
+          currency: row.order.currency,
+        },
+      ];
+    });
     const contactHoursByLead = await this.contactHours(leads);
-    return { insights, leads, payments, contactHoursByLead };
+    return { insights, leads, payments, contactHoursByLead, storePurchases };
   }
 
   private metrics(
     period: { from: string; to: string },
     windowDays: number,
     now: Date,
-    loaded: { insights: Insight[]; leads: AdLead[]; payments: Money[]; contactHoursByLead: Map<string, number> },
+    loaded: {
+      insights: Insight[];
+      leads: AdLead[];
+      payments: Money[];
+      contactHoursByLead: Map<string, number>;
+      storePurchases: StorePurchase[];
+    },
     rates: ExchangeRates,
   ) {
     const bounds = periodBounds(period.from, period.to);
@@ -360,6 +444,16 @@ export class MarketingDashboardService {
       roi = Math.round((roiPayments / roiSpend) * 100) / 100;
     } else if (immature) roiState = "too_early";
     const anyPayment = loaded.payments.some((payment) => leadByOrder.has(payment.orderId));
+    const purchases = loaded.storePurchases.filter(
+      (purchase) => purchase.createdAt >= bounds.start && purchase.createdAt < bounds.end,
+    );
+    let storePurchaseValue = 0;
+    let storeFx = true;
+    for (const purchase of purchases) {
+      const base = toBaseOrNull(purchase.amount, purchase.currency, rates);
+      if (base == null) storeFx = false;
+      else storePurchaseValue += base;
+    }
     return {
       spend: fxOk ? spend : null,
       spendByCurrency,
@@ -369,6 +463,8 @@ export class MarketingDashboardService {
       contactHours: contact == null ? null : Math.round(contact * 10) / 10,
       paymentsFromLeads: fxOk ? Math.round(paymentsFromLeads * 100) / 100 : null,
       paymentsInPeriod: fxOk ? Math.round(paymentsInPeriod * 100) / 100 : null,
+      storePurchases: purchases.length,
+      storePurchaseValue: storeFx ? Math.round(storePurchaseValue * 100) / 100 : null,
       roi,
       roiState,
       fxOk,

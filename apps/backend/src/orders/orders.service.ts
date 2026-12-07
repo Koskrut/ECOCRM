@@ -9,11 +9,12 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import type { DeliveryMethod, PaymentMethod, PaymentType, Prisma } from "@prisma/client";
+import type { DeliveryMethod, PaymentMethod, PaymentType } from "@prisma/client";
 import type { OrderFinancialStatus, OrderStage } from "@prisma/client";
 import {
   ActivityType,
   CustomFieldEntityType,
+  Prisma,
   OrderPaymentStatus,
   OrderSource,
   OrderStatus,
@@ -76,6 +77,10 @@ import { assertOrderReadyForCompletion, getOrderCompletionBlockers } from "./ord
 import { defaultOrderOwnerFromClient } from "./order-owner-from-client";
 import { computeFxVarianceSnapshot } from "./fx-variance.utils";
 import {
+  documentDigitSearch,
+  orderItemProductSearchFilter,
+} from "./orders-list-search.util";
+import {
   computeOrderStockReadiness,
   type OrderStockReadiness,
 } from "./order-stock-readiness";
@@ -98,6 +103,7 @@ import { OrderReturnsService } from "../order-returns/order-returns.service";
 import { syncMisPickOutboundForReplacementOrder } from "../order-returns/order-return-replacement.utils";
 import { PICKUP_AUTO_SHIP_REASON, PICKUP_AUTO_SHIP_WHERE } from "./pickup-auto-ship.util";
 import { kyivInstantRangeFromQuery } from "../crm-timezone";
+import { publicOrderAttribution } from "./order-store-attribution";
 import { ModuleIds } from "../modules/module-ids";
 import { ModuleStateService } from "../modules/module-state.service";
 import { RiskPolicyService } from "../risk/risk-policy.service";
@@ -134,6 +140,7 @@ const ORDER_INCLUDE = {
       ttns: { orderBy: { createdAt: "desc" as const } },
     },
   },
+  storeAttribution: true,
   parentOrder: { select: { id: true, orderNumber: true } },
   childOrders: {
     select: { id: true, orderNumber: true, orderStage: true },
@@ -681,7 +688,7 @@ export class OrdersService {
 
     const search = q?.q?.trim();
     if (search) {
-      const phoneDigits = search.replace(/\D/g, "");
+      const phoneDigits = documentDigitSearch(search);
       const ttnDigits = phoneDigits;
       andWhere.push({
         OR: [
@@ -755,15 +762,10 @@ export class OrdersService {
                 },
               ]
             : []),
-          // Product search: legacy snapshot + linked Product
+          // Product search: name, snapshot, article (SKU) and 1C code.
           {
             items: {
-              some: {
-                OR: [
-                  { productNameSnapshot: { contains: search, mode: "insensitive" } },
-                  { product: { name: { contains: search, mode: "insensitive" } } },
-                ],
-              },
+              some: orderItemProductSearchFilter(search),
             },
           },
         ],
@@ -1861,7 +1863,7 @@ export class OrdersService {
   ) {
     const parent = await this.prisma.order.findUnique({
       where: { id: orderId },
-      include: { items: true },
+      include: { items: true, storeAttribution: true },
     });
     if (!parent) throw new NotFoundException("Order not found");
     if (actor) await this.assertOrderAccess(parent, actor);
@@ -2062,6 +2064,39 @@ export class OrdersService {
           returnAdjustmentAmount: 0,
         },
       });
+
+      const visit = parent.storeAttribution;
+      if (visit) {
+        await tx.orderAttribution.create({
+          data: {
+            orderId: child.id,
+            fbp: visit.fbp,
+            fbc: visit.fbc,
+            fbclid: visit.fbclid,
+            gclid: visit.gclid,
+            ttclid: visit.ttclid,
+            utmSource: visit.utmSource,
+            utmMedium: visit.utmMedium,
+            utmCampaign: visit.utmCampaign,
+            utmContent: visit.utmContent,
+            utmTerm: visit.utmTerm,
+            referrer: visit.referrer,
+            pageUrl: visit.pageUrl,
+            firstTouch: visit.firstTouch === null ? Prisma.JsonNull : (visit.firstTouch as Prisma.InputJsonValue),
+            latestTouch: visit.latestTouch === null ? Prisma.JsonNull : (visit.latestTouch as Prisma.InputJsonValue),
+            platform: visit.platform,
+            campaignExternalId: visit.campaignExternalId,
+            adSetExternalId: visit.adSetExternalId,
+            adExternalId: visit.adExternalId,
+            campaignName: visit.campaignName,
+            adSetName: visit.adSetName,
+            adName: visit.adName,
+            displayName: visit.displayName,
+            countsTowardAds: visit.countsTowardAds,
+            resolvedFrom: visit.resolvedFrom,
+          },
+        });
+      }
 
       for (const p of plans) {
         if (p.moveQty <= 0) continue;
@@ -2932,6 +2967,7 @@ export class OrdersService {
       company: o.company ?? null,
       client: o.client ?? null,
       contact: o.contact ?? null,
+      storeAttribution: publicOrderAttribution(o.storeAttribution),
       items: items.map((it) => ({
         id: it.id,
         productId: it.productId,

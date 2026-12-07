@@ -12,6 +12,7 @@ import {
   orderStatusLabel,
   paymentMethodLabel,
 } from "@/lib/cabinet-utils";
+import { hasUnpaidDebt, PayOrderButton } from "@/components/cabinet/PayOrderButton";
 
 const PAGE_SIZE = 10;
 
@@ -106,36 +107,49 @@ export default function CabinetOrdersPage() {
       {data.items.length ? (
         <>
           <ul className="mt-6 space-y-3">
-            {data.items.map((o) => (
-              <li key={o.id}>
-                <button
-                  type="button"
-                  onClick={() => setSheetOrderId(o.id)}
-                  className="w-full rounded-xl border border-[var(--border)] bg-white p-4 text-left shadow-sm transition hover:bg-[var(--surface)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-zinc-900">{o.orderNumber}</span>
-                    <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-sm text-zinc-600">
-                      {orderStatusLabel(o.status)}
-                    </span>
-                    <span className="text-sm text-zinc-500">
-                      {formatCabinetDateShort(o.createdAt)}
-                    </span>
-                    <span className="ml-auto font-medium">
-                      {formatCabinetMoney(o.totalAmount, o.currency, o.exchangeRate)}
-                    </span>
-                  </div>
-                  {(o.deliveryMethod || o.paymentMethod) && (
-                    <p className="mt-2 text-xs text-zinc-500">
-                      {[deliveryMethodLabel(o.deliveryMethod), paymentMethodLabel(o.paymentMethod)]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                  )}
-                  <p className="mt-2 text-xs text-[var(--primary)]">Товари · натисніть</p>
-                </button>
-              </li>
-            ))}
+            {data.items.map((o) => {
+              const unpaid = hasUnpaidDebt(o.debtAmount);
+              return (
+                <li key={o.id} className="rounded-xl border border-[var(--border)] bg-white shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => setSheetOrderId(o.id)}
+                    className="w-full p-4 text-left transition hover:bg-[var(--surface)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-zinc-900">{o.orderNumber}</span>
+                      <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-sm text-zinc-600">
+                        {orderStatusLabel(o.status)}
+                      </span>
+                      <span className="text-sm text-zinc-500">
+                        {formatCabinetDateShort(o.createdAt)}
+                      </span>
+                      <span className="ml-auto font-medium">
+                        {formatCabinetMoney(o.totalAmount, o.currency, o.exchangeRate)}
+                      </span>
+                    </div>
+                    {(o.deliveryMethod || o.paymentMethod) && (
+                      <p className="mt-2 text-xs text-zinc-500">
+                        {[deliveryMethodLabel(o.deliveryMethod), paymentMethodLabel(o.paymentMethod)]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
+                    {unpaid ? (
+                      <p className="mt-2 text-xs font-medium text-amber-800">
+                        До сплати: {formatCabinetMoney(o.debtAmount, o.currency, o.exchangeRate)}
+                      </p>
+                    ) : null}
+                    <p className="mt-2 text-xs text-[var(--primary)]">Товари · натисніть</p>
+                  </button>
+                  {unpaid ? (
+                    <div className="border-t border-[var(--border)] px-4 py-3">
+                      <PayOrderButton orderId={o.id} />
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
 
           {sheetOrderId ? (
@@ -174,6 +188,30 @@ export default function CabinetOrdersPage() {
                   {sheetErr && <p className="text-sm text-red-600">{sheetErr}</p>}
                   {!sheetLoading && !sheetErr && sheetData && (
                     <>
+                      {hasUnpaidDebt(sheetData.debtAmount) ? (
+                        <p className="mb-3 text-sm font-medium text-amber-800">
+                          До сплати:{" "}
+                          {formatCabinetMoney(
+                            sheetData.debtAmount,
+                            sheetData.currency,
+                            sheetData.exchangeRate,
+                          )}
+                        </p>
+                      ) : null}
+                      {sheetData.ttn ? (
+                        <div className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm">
+                          <p className="font-medium text-zinc-900">ТТН: {sheetData.ttn.documentNumber}</p>
+                          {sheetData.ttn.statusText ? (
+                            <p className="mt-1 text-zinc-600">{sheetData.ttn.statusText}</p>
+                          ) : null}
+                          {sheetData.ttn.estimatedDeliveryDate ? (
+                            <p className="mt-1 text-zinc-600">
+                              Орієнтовна дата:{" "}
+                              {formatCabinetDateShort(sheetData.ttn.estimatedDeliveryDate)}
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : null}
                       <ul className="space-y-2">
                         {sheetData.items.map((i) => (
                           <li
@@ -204,6 +242,9 @@ export default function CabinetOrdersPage() {
                       {sheetData.items.length === 0 && (
                         <p className="text-sm text-zinc-500">Позицій у замовленні немає.</p>
                       )}
+                      {hasUnpaidDebt(sheetData.debtAmount) ? (
+                        <PayOrderButton orderId={sheetData.id} className="mt-4" />
+                      ) : null}
                       <Link
                         href={`/cabinet/orders/${sheetData.id}`}
                         prefetch={false}

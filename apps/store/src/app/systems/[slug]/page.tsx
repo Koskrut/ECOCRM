@@ -23,9 +23,10 @@ function pageNumber(value: string | undefined): number {
   return Math.floor(parsed);
 }
 
-function catalogHref(slug: string, subcategory: string, page: number): string {
+function catalogHref(slug: string, subcategory: string, page: number, search = ""): string {
   const params = new URLSearchParams();
   if (subcategory) params.set("subcategory", subcategory);
+  if (search) params.set("search", search);
   if (page > 1) params.set("page", String(page));
   const qs = params.toString();
   return qs ? `/systems/${slug}?${qs}` : `/systems/${slug}`;
@@ -110,7 +111,7 @@ export default async function SystemPage({ params, searchParams }: PageProps) {
               <ul className="mt-2 flex flex-wrap gap-2">
                 <li>
                   <Link
-                    href={`/systems/${system.slug}`}
+                    href={catalogHref(system.slug, "", 1, search)}
                     className={
                       "inline-flex rounded-full border px-3 py-1.5 text-sm " +
                       (subcategory
@@ -126,7 +127,7 @@ export default async function SystemPage({ params, searchParams }: PageProps) {
                   return (
                     <li key={facet}>
                       <Link
-                        href={catalogHref(system.slug, facet, 1)}
+                        href={catalogHref(system.slug, facet, 1, search)}
                         className={
                           "inline-flex rounded-full border px-3 py-1.5 text-sm " +
                           (active
@@ -160,7 +161,7 @@ export default async function SystemPage({ params, searchParams }: PageProps) {
             <nav className="mt-8 flex items-center justify-between gap-3 text-sm" aria-label="Сторінки каталогу">
               {page > 1 ? (
                 <Link
-                  href={catalogHref(system.slug, subcategory, page - 1)}
+                  href={catalogHref(system.slug, subcategory, page - 1, search)}
                   className="rounded-lg border border-[var(--border)] bg-white px-4 py-2 font-medium text-zinc-700 hover:bg-[var(--surface)]"
                 >
                   Попередня
@@ -173,7 +174,7 @@ export default async function SystemPage({ params, searchParams }: PageProps) {
               </span>
               {page < totalPages ? (
                 <Link
-                  href={catalogHref(system.slug, subcategory, page + 1)}
+                  href={catalogHref(system.slug, subcategory, page + 1, search)}
                   className="rounded-lg border border-[var(--border)] bg-white px-4 py-2 font-medium text-zinc-700 hover:bg-[var(--surface)]"
                 >
                   Наступна

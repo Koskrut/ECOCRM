@@ -21,14 +21,17 @@ type Campaign = {
   bad: { bad: number; resolved: number };
   contactHours: number | null;
   paymentsFromLeads: number | null;
+  storePurchases: number;
+  storePurchaseValue: number | null;
   roi: number | null;
   roiState: string;
   openUrl: string | null;
 };
 
 type Detail = {
-  ads: Array<{ externalId: string; name: string; status: string; leads: number; spendByCurrency: Array<{ currency: string; amount: number }> }>;
+  ads: Array<{ externalId: string; name: string; status: string; leads: number; purchases?: number; spendByCurrency: Array<{ currency: string; amount: number }> }>;
   leads: Array<{ id: string; name: string; stage: string; status: string }>;
+  purchases?: Array<{ orderId: string; orderNumber: string; amount: number; currency: string }>;
 };
 
 const t = strings.marketing;
@@ -102,7 +105,7 @@ export default function MarketingCampaignsPage() {
     if (from) params.set("from", from);
     if (to) params.set("to", to);
     const res = await apiHttp.get<Detail>(`/marketing/campaigns/${row.platform}/${encodeURIComponent(row.externalId)}?${params}`);
-    setDetail({ ads: res.data.ads ?? [], leads: res.data.leads ?? [] });
+    setDetail({ ads: res.data.ads ?? [], leads: res.data.leads ?? [], purchases: res.data.purchases ?? [] });
     if (aiEnabled) {
       const campaigns = await apiHttp.get<Array<{ id: string; name: string }>>("/marketing/ai-calls/campaigns");
       setAiCampaigns(campaigns.data ?? []);
@@ -165,6 +168,7 @@ export default function MarketingCampaignsPage() {
               <th className="px-3 py-2">{t.badShare}</th>
               <th className="px-3 py-2">{t.contactTime}</th>
               <th className="px-3 py-2">{t.paymentsFromLeads}</th>
+              <th className="px-3 py-2">{t.storePurchases}</th>
               <th className="px-3 py-2">{t.roi}</th>
             </tr>
           </thead>
@@ -185,11 +189,17 @@ export default function MarketingCampaignsPage() {
                     <td className="px-3 py-2">{row.bad.resolved ? `${row.bad.bad}/${row.bad.resolved}` : "—"}</td>
                     <td className="px-3 py-2">{row.contactHours == null ? "—" : `${row.contactHours} ${t.hoursShort}`}</td>
                     <td className="px-3 py-2">{row.paymentsFromLeads == null ? t.noRate : money(row.paymentsFromLeads, currency)}</td>
+                    <td className="px-3 py-2">
+                      {row.storePurchases}
+                      {row.storePurchases > 0 && row.storePurchaseValue != null
+                        ? ` · ${money(row.storePurchaseValue, currency)}`
+                        : ""}
+                    </td>
                     <td className="px-3 py-2">{roiText(row)}</td>
                   </tr>
                   {open === key && detail ? (
                     <tr key={`${key}-detail`} className="border-t border-zinc-100 bg-zinc-50">
-                      <td colSpan={9} className="px-3 py-3">
+                      <td colSpan={10} className="px-3 py-3">
                         <div className="mb-3 flex flex-wrap items-center gap-3">
                           {row.openUrl ? (
                             <a href={row.openUrl} target="_blank" rel="noreferrer" className="text-sm underline">
@@ -222,7 +232,10 @@ export default function MarketingCampaignsPage() {
                             {detail.ads.map((ad) => (
                               <div key={ad.externalId} className="flex justify-between gap-2 border-t border-zinc-200 py-1 text-sm">
                                 <span>{ad.name}</span>
-                                <span className="text-zinc-500">{statusLabel(ad.status)} · {t.leads} {ad.leads}</span>
+                                <span className="text-zinc-500">
+                                  {statusLabel(ad.status)} · {t.leads} {ad.leads}
+                                  {ad.purchases ? ` · ${t.storePurchases} ${ad.purchases}` : ""}
+                                </span>
                               </div>
                             ))}
                           </div>
@@ -236,6 +249,19 @@ export default function MarketingCampaignsPage() {
                             ))}
                           </div>
                         </div>
+                        {detail.purchases && detail.purchases.length > 0 ? (
+                          <div className="mt-4">
+                            <div className="mb-1 text-xs font-medium text-zinc-500">{t.storePurchases}</div>
+                            {detail.purchases.map((purchase) => (
+                              <div key={purchase.orderId} className="flex justify-between gap-2 border-t border-zinc-200 py-1 text-sm">
+                                <Link href={`/orders?orderId=${purchase.orderId}`} className="underline">
+                                  №{purchase.orderNumber}
+                                </Link>
+                                <span className="text-zinc-500">{money(purchase.amount, purchase.currency)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
                       </td>
                     </tr>
                   ) : null}

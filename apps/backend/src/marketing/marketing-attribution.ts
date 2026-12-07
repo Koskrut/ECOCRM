@@ -211,6 +211,130 @@ export function resolveMarketingAttribution(input: {
   };
 }
 
+export type StoreEntity = {
+  platform: string;
+  level: "CAMPAIGN" | "AD_SET" | "AD";
+  externalId: string;
+  parentExternalId: string | null;
+  name: string;
+};
+
+export type StoreAttributionMatch = {
+  campaignExternalId: string | null;
+  adSetExternalId: string | null;
+  adExternalId: string | null;
+  campaignName: string | null;
+  adSetName: string | null;
+  adName: string | null;
+  displayName: string | null;
+};
+
+/** Cookie _fbc is fb.<subdomain>.<unix ms>.<fbclid>. The click id is the tail. */
+export function fbclidFromFbc(fbc: string | null | undefined): string | null {
+  const text = (fbc ?? "").trim();
+  const match = /^fb\.\d+\.\d+\.([A-Za-z0-9_-]{1,500})$/.exec(text);
+  return match?.[1] ?? null;
+}
+
+/** Checkout body: explicit fbclid wins, then the snapshot, then the _fbc cookie. */
+export function checkoutClick(input: {
+  fbclid?: string | null;
+  fbc?: string | null;
+  attribution?: unknown;
+}): ClickTouch | null {
+  const click = readClickFromSourceMeta(input.attribution);
+  const fbclid = (input.fbclid ?? "").trim() || click?.fbclid || fbclidFromFbc(input.fbc) || null;
+  if (!click && !fbclid) return null;
+  return {
+    utmSource: click?.utmSource ?? null,
+    utmMedium: click?.utmMedium ?? null,
+    utmCampaign: click?.utmCampaign ?? null,
+    utmContent: click?.utmContent ?? null,
+    utmTerm: click?.utmTerm ?? null,
+    gclid: click?.gclid ?? null,
+    fbclid,
+    ttclid: click?.ttclid ?? null,
+    referrer: click?.referrer ?? null,
+  };
+}
+
+/**
+ * Names and ad set come from the cabinet entities already stored in CRM.
+ * A visit that is not an ad stays unnamed.
+ */
+export function describeStoreAttribution(input: {
+  decision: AttributionDecision;
+  click: ClickTouch | null;
+  entities: StoreEntity[];
+}): StoreAttributionMatch {
+  const named: StoreAttributionMatch = {
+    campaignExternalId: input.decision.campaignExternalId,
+    adSetExternalId: input.decision.adSetExternalId,
+    adExternalId: input.decision.adExternalId,
+    campaignName: null,
+    adSetName: null,
+    adName: null,
+    displayName: input.decision.displayName,
+  };
+  const platform = input.decision.platform;
+  if (!platform || platform === "OTHER") return named;
+
+  const pool = input.entities.filter((entity) => entity.platform === platform);
+  const keyOf = (value: string) => value.trim().toLowerCase();
+  const find = (level: StoreEntity["level"], value: string | null | undefined): StoreEntity | null => {
+    const raw = value?.trim();
+    if (!raw) return null;
+    const key = keyOf(raw);
+    return (
+      pool.find(
+        (entity) =>
+          entity.level === level &&
+          (entity.externalId === raw || keyOf(entity.externalId) === key || keyOf(entity.name) === key),
+      ) ?? null
+    );
+  };
+
+  if (!named.campaignExternalId) {
+    named.campaignExternalId = find("CAMPAIGN", input.click?.utmCampaign)?.externalId ?? null;
+  }
+  if (!named.adExternalId) {
+    const ad = find("AD", input.click?.utmContent);
+    if (ad) {
+      named.adExternalId = ad.externalId;
+      if (!named.adSetExternalId && ad.parentExternalId) {
+        const parentSet = pool.find((entity) => entity.level === "AD_SET" && entity.externalId === ad.parentExternalId);
+        if (parentSet) named.adSetExternalId = parentSet.externalId;
+        else if (!named.campaignExternalId) {
+          const parentCampaign = pool.find(
+            (entity) => entity.level === "CAMPAIGN" && entity.externalId === ad.parentExternalId,
+          );
+          if (parentCampaign) named.campaignExternalId = parentCampaign.externalId;
+        }
+      }
+    }
+  }
+  if (!named.adSetExternalId) {
+    const adSet = find("AD_SET", input.click?.utmTerm) ?? find("AD_SET", input.click?.utmContent);
+    if (adSet) {
+      named.adSetExternalId = adSet.externalId;
+      if (!named.campaignExternalId && adSet.parentExternalId) named.campaignExternalId = adSet.parentExternalId;
+    }
+  }
+
+  const campaign = pool.find((entity) => entity.level === "CAMPAIGN" && entity.externalId === named.campaignExternalId) ?? null;
+  const ad = pool.find((entity) => entity.level === "AD" && entity.externalId === named.adExternalId) ?? null;
+  if (!named.adSetExternalId && ad?.parentExternalId) {
+    const parentSet = pool.find((entity) => entity.level === "AD_SET" && entity.externalId === ad.parentExternalId);
+    if (parentSet) named.adSetExternalId = parentSet.externalId;
+  }
+  const adSet = pool.find((entity) => entity.level === "AD_SET" && entity.externalId === named.adSetExternalId) ?? null;
+  named.campaignName = campaign?.name ?? null;
+  named.adSetName = adSet?.name ?? null;
+  named.adName = ad?.name ?? null;
+  named.displayName = campaign?.name || ad?.name || input.decision.displayName;
+  return named;
+}
+
 export function readClickFromSourceMeta(sourceMeta: unknown): ClickTouch | null {
   if (!sourceMeta || typeof sourceMeta !== "object") return null;
   const root = sourceMeta as Record<string, unknown>;

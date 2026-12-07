@@ -30,6 +30,14 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
   };
 }
 
+function searchHref(search: string, page: number): string {
+  const params = new URLSearchParams();
+  if (search) params.set("search", search);
+  if (page > 1) params.set("page", String(page));
+  const qs = params.toString();
+  return qs ? `/systems?${qs}` : "/systems";
+}
+
 export default async function SystemsIndexPage({ searchParams }: PageProps) {
   const sp = await searchParams;
   const search = sp.search?.trim() ?? "";
@@ -37,6 +45,7 @@ export default async function SystemsIndexPage({ searchParams }: PageProps) {
   const catalog = search
     ? await fetchStoreCatalog({ search, page, pageSize: PAGE_SIZE })
     : null;
+  const totalPages = catalog ? Math.max(1, Math.ceil(catalog.total / PAGE_SIZE)) : 1;
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -45,7 +54,7 @@ export default async function SystemsIndexPage({ searchParams }: PageProps) {
       </h1>
       <p className="mt-4 max-w-3xl text-zinc-700">
         SUPREX — виробник стоматологічних компонентів сумісності: титанові платформи, абатменти та
-        інші компоненти. Доставка Новою Поштою по Україні. Оплата при отриманні або карткою.
+        інші компоненти. Доставка Новою Поштою по Україні. Оплата карткою після оформлення замовлення.
         Консультація з підбору сумісності — на сторінці контактів.
       </p>
       <ul className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -66,11 +75,43 @@ export default async function SystemsIndexPage({ searchParams }: PageProps) {
             Знайдено: {catalog?.total ?? 0}
           </h2>
           {catalog && catalog.items.length > 0 ? (
-            <ul className="mt-6 grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-3">
-              {catalog.items.map((product) => (
-                <ProductCard key={product.id} product={product} uahPerUsd={catalog.uahPerUsd} />
-              ))}
-            </ul>
+            <>
+              <ul className="mt-6 grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-3">
+                {catalog.items.map((product) => (
+                  <ProductCard key={product.id} product={product} uahPerUsd={catalog.uahPerUsd} />
+                ))}
+              </ul>
+              {totalPages > 1 ? (
+                <nav
+                  className="mt-8 flex items-center justify-between gap-3 text-sm"
+                  aria-label="Сторінки пошуку"
+                >
+                  {page > 1 ? (
+                    <Link
+                      href={searchHref(search, page - 1)}
+                      className="rounded-lg border border-[var(--border)] bg-white px-4 py-2 font-medium text-zinc-700 hover:bg-[var(--surface)]"
+                    >
+                      Попередня
+                    </Link>
+                  ) : (
+                    <span />
+                  )}
+                  <span className="text-zinc-500">
+                    {page} / {totalPages}
+                  </span>
+                  {page < totalPages ? (
+                    <Link
+                      href={searchHref(search, page + 1)}
+                      className="rounded-lg border border-[var(--border)] bg-white px-4 py-2 font-medium text-zinc-700 hover:bg-[var(--surface)]"
+                    >
+                      Наступна
+                    </Link>
+                  ) : (
+                    <span />
+                  )}
+                </nav>
+              ) : null}
+            </>
           ) : (
             <p className="mt-4 text-zinc-600">За запитом «{search}» нічого не знайдено.</p>
           )}

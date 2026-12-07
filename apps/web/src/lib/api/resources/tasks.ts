@@ -22,6 +22,21 @@ export type TaskCollaborator = {
   user?: { id: string; fullName: string } | null;
 };
 
+/** Keep in sync with apps/backend/src/tasks/task-attachments.util.ts */
+export const TASK_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+export const TASK_ATTACHMENT_MAX_FILES = 5;
+
+export type TaskAttachment = {
+  id: string;
+  taskId: string;
+  commentId?: string | null;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+  uploadedBy?: { id: string; fullName: string } | null;
+};
+
 export type TaskComment = {
   id: string;
   taskId: string;
@@ -29,6 +44,7 @@ export type TaskComment = {
   author?: { id: string; fullName: string } | null;
   body: string;
   createdAt: string;
+  attachments?: TaskAttachment[];
 };
 
 export type Task = {
@@ -38,7 +54,7 @@ export type Task = {
   createdById?: string | null;
   createdBy?: { id: string; fullName: string } | null;
   collaborators?: TaskCollaborator[];
-  _count?: { comments: number };
+  _count?: { comments: number; attachments?: number };
   contactId?: string | null;
   contact?: { id: string; firstName: string; lastName: string; phone: string } | null;
   companyId?: string | null;
@@ -173,4 +189,50 @@ export const tasksApi = {
     const res = await apiHttp.post<TaskComment>(`/tasks/${id}/comments`, { body });
     return res.data;
   },
+
+  addCommentWithFiles: async (id: string, body: string, files: File[]): Promise<TaskComment> => {
+    const formData = new FormData();
+    formData.append("body", body);
+    for (const file of files) formData.append("files", file);
+    const response = await fetch(`/api/tasks/${encodeURIComponent(id)}/comments`, {
+      method: "POST",
+      body: formData,
+      credentials: "include",
+    });
+    if (!response.ok) throw await readAttachmentError(response);
+    return response.json() as Promise<TaskComment>;
+  },
+
+  listAttachments: async (id: string): Promise<{ items: TaskAttachment[] }> => {
+    const res = await apiHttp.get<{ items: TaskAttachment[] }>(`/tasks/${id}/attachments`);
+    return res.data;
+  },
+
+  uploadAttachments: async (id: string, files: File[]): Promise<{ items: TaskAttachment[] }> => {
+    const formData = new FormData();
+    for (const file of files) formData.append("files", file);
+    const response = await fetch(`/api/tasks/${encodeURIComponent(id)}/attachments`, {
+      method: "POST",
+      body: formData,
+      credentials: "include",
+    });
+    if (!response.ok) throw await readAttachmentError(response);
+    return response.json() as Promise<{ items: TaskAttachment[] }>;
+  },
+
+  attachmentUrl: (taskId: string, attachmentId: string): string =>
+    `/api/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`,
 };
+
+async function readAttachmentError(response: Response): Promise<Error> {
+  if (response.status === 413) return new Error("File exceeds 10 MB limit");
+  let message = `Upload failed (${response.status})`;
+  try {
+    const err = (await response.json()) as { message?: string | string[] };
+    if (typeof err.message === "string" && err.message.trim()) message = err.message;
+    else if (Array.isArray(err.message) && err.message.length > 0) message = err.message.join(", ");
+  } catch {
+    // Keep the status fallback when the body is not JSON.
+  }
+  return new Error(message);
+}

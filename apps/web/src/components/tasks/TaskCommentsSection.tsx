@@ -5,6 +5,7 @@ import { tasksApi, type TaskComment } from "@/lib/api/resources/tasks";
 import { formatDateTime } from "@/lib/crmDatetime";
 import { strings } from "@/locales";
 import { ErrorPanel } from "@/components/feedback";
+import { TaskAttachmentList, TaskFilePicker, attachmentErrorMessage } from "./TaskAttachments";
 
 const t = strings.tasks;
 
@@ -19,6 +20,7 @@ export function TaskCommentsSection({ taskId, initialCount = 0, onChanged }: Pro
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reply, setReply] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,16 +43,21 @@ export function TaskCommentsSection({ taskId, initialCount = 0, onChanged }: Pro
   }, [load]);
 
   const submit = async () => {
-    if (!reply.trim()) return;
+    const text = reply.trim();
+    if (!text && files.length === 0) return;
     setSaving(true);
     setError(null);
     try {
-      const created = await tasksApi.addComment(taskId, reply.trim());
+      const created =
+        files.length > 0
+          ? await tasksApi.addCommentWithFiles(taskId, text, files)
+          : await tasksApi.addComment(taskId, text);
       setComments((prev) => [...prev, created]);
       setReply("");
+      setFiles([]);
       onChanged?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t.errors.actionFailed);
+      setError(attachmentErrorMessage(e, t.errors.actionFailed));
     } finally {
       setSaving(false);
     }
@@ -78,7 +85,10 @@ export function TaskCommentsSection({ taskId, initialCount = 0, onChanged }: Pro
                 </span>
                 <span className="text-[11px] text-zinc-400">{formatDateTime(comment.createdAt)}</span>
               </div>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-700">{comment.body}</p>
+              {comment.body.trim() ? (
+                <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-700">{comment.body}</p>
+              ) : null}
+              <TaskAttachmentList taskId={taskId} items={comment.attachments ?? []} />
             </div>
           ))
         )}
@@ -91,11 +101,12 @@ export function TaskCommentsSection({ taskId, initialCount = 0, onChanged }: Pro
           placeholder={t.comments.placeholder}
           className="w-full rounded border border-zinc-200 px-2 py-1.5 text-sm"
         />
+        <TaskFilePicker files={files} onChange={setFiles} disabled={saving} onError={setError} />
         {error ? <p className="text-xs text-red-600">{error}</p> : null}
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={saving || !reply.trim()}
+          disabled={saving || (!reply.trim() && files.length === 0)}
           className="rounded-lg border border-zinc-200 px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
         >
           {saving ? t.comments.sending : t.comments.send}

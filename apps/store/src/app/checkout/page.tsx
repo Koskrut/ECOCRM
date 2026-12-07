@@ -21,6 +21,7 @@ import { Button } from "@/components/Button";
 import { CartTotals } from "@/components/CartTotals";
 import { useCart } from "@/context/CartContext";
 import { useTelegramWebApp } from "@/context/TelegramWebAppContext";
+import { getAttributionSnapshot } from "@/lib/attribution";
 import { clearInitiateCheckout, prefetchMetaConversions, readMetaClickIds, reportInitiateCheckout, trackStorePurchase } from "@/lib/meta-promo";
 import { assignStorePath, isTelegramMiniAppDocument } from "@/lib/telegram-nav";
 
@@ -513,6 +514,7 @@ export default function CheckoutPage() {
         deliveryData: deliveryData ?? null,
         sessionId,
         ...readMetaClickIds(),
+        attribution: getAttributionSnapshot(),
         eventSourceUrl: window.location.href,
       });
       applyCart({ id: null, uahPerUsd: 41, items: [], subtotal: 0 });

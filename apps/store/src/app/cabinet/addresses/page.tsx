@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getMyShippingProfiles } from "@/lib/api";
+import { deleteShippingProfile, getMyShippingProfiles } from "@/lib/api";
 import { formatPhoneDisplay } from "@/lib/formatPhone";
+import { Button } from "@/components/Button";
 
 export default function CabinetAddressesPage() {
   const [data, setData] = useState<Awaited<ReturnType<typeof getMyShippingProfiles>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
 
   useEffect(() => {
     getMyShippingProfiles()
@@ -15,6 +18,27 @@ export default function CabinetAddressesPage() {
       .catch(() => setErr("Не вдалося завантажити адреси"))
       .finally(() => setLoading(false));
   }, []);
+
+  const handleDelete = async (profileId: string, label: string) => {
+    const confirmed = window.confirm(
+      `Видалити адресу «${label || "без назви"}»? Це не можна скасувати.`,
+    );
+    if (!confirmed) return;
+    setDeleteErr(null);
+    setDeletingId(profileId);
+    try {
+      await deleteShippingProfile(profileId);
+      setData((prev) =>
+        prev
+          ? { ...prev, items: (prev.items ?? []).filter((item) => item.id !== profileId) }
+          : prev,
+      );
+    } catch (e) {
+      setDeleteErr(e instanceof Error ? e.message : "Не вдалося видалити адресу");
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   if (err) {
     return (
@@ -47,6 +71,7 @@ export default function CabinetAddressesPage() {
       <p className="mt-1 text-sm text-zinc-500">
         Збережені адреси для Нової Пошти. Нову адресу можна додати під час оформлення замовлення.
       </p>
+      {deleteErr ? <p className="mt-3 text-sm text-red-600">{deleteErr}</p> : null}
 
       {items.length ? (
         <ul className="mt-6 space-y-4">
@@ -55,8 +80,8 @@ export default function CabinetAddressesPage() {
               key={profile.id}
               className="rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
                   <p className="font-medium text-zinc-900">
                     {profile.label}
                     {profile.isDefault && (
@@ -78,6 +103,15 @@ export default function CabinetAddressesPage() {
                     <p className="mt-1 text-sm text-zinc-600">{formatPhoneDisplay(profile.phone)}</p>
                   )}
                 </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="shrink-0"
+                  disabled={deletingId === profile.id}
+                  onClick={() => void handleDelete(profile.id, profile.label)}
+                >
+                  {deletingId === profile.id ? "Видалення…" : "Видалити"}
+                </Button>
               </div>
             </li>
           ))}

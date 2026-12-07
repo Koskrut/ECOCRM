@@ -6,7 +6,7 @@ import { UserRole } from "@prisma/client";
 import { ROLES_KEY } from "../../../auth/roles.decorator";
 import { MetaAudiencesController } from "../meta-audiences.controller";
 import { applyMetaAudiencesPatch, parseStoredMetaAudiences, toPublicMetaAudiences } from "../meta-audience.config";
-import { createMetaAudienceGraph } from "../meta-audience.graph";
+import { createMetaAudienceGraph, metaAudienceRow } from "../meta-audience.graph";
 import {
   normalizeAudienceEmail,
   normalizeAudienceName,
@@ -15,6 +15,7 @@ import {
   sha256Hex,
 } from "../meta-audience.normalize";
 import { buildAudienceSegments, latestCompletionDate, type AudienceContactInput, type AudienceOrderInput, type AudienceSource } from "../meta-audience.segments";
+import { shouldKeepValueBasedAudience } from "../meta-audience.sync";
 import { MetaAudiencesService } from "../meta-audiences.service";
 import { AUDIENCE_CATALOG, emptyStoredMetaAudiences } from "../meta-audience.types";
 import type { PrismaService } from "../../../prisma/prisma.service";
@@ -358,6 +359,75 @@ test("graph replace sends hashes only and does not put the token in the url", as
   };
   assert.equal(session.batch_seq, 1);
   assert.equal(session.last_batch_flag, true);
+});
+
+test("missing exchange rates do not replace a value-based list that would shrink", () => {
+  assert.equal(
+    shouldKeepValueBasedAudience({ valueBased: true, ratesAvailable: false, crmCount: 10, uploadCount: 4 }),
+    true,
+  );
+  assert.equal(
+    shouldKeepValueBasedAudience({ valueBased: true, ratesAvailable: true, crmCount: 10, uploadCount: 4 }),
+    false,
+  );
+  assert.equal(
+    shouldKeepValueBasedAudience({ valueBased: true, ratesAvailable: false, crmCount: 4, uploadCount: 4 }),
+    false,
+  );
+  assert.equal(
+    shouldKeepValueBasedAudience({ valueBased: false, ratesAvailable: false, crmCount: 10, uploadCount: 0 }),
+    false,
+  );
+});
+
+test("value-based replace omits people whose LOOKALIKE_VALUE is null", async () => {
+  const calls: string[] = [];
+  const graph = createMetaAudienceGraph(async (url, init) => {
+    calls.push(String(init?.body ?? ""));
+    return new Response(JSON.stringify({ num_received: 1 }), { status: 200 });
+  });
+  assert.equal(
+    metaAudienceRow(
+      { phone: "380501112233", email: null, firstName: null, lastName: null, value: null },
+      true,
+    ),
+    null,
+  );
+  const received = await graph.replaceUsers({
+    audienceId: "555",
+    accessToken: TOKEN,
+    version: "v21.0",
+    valueBased: true,
+    people: [
+      { phone: "380501112233", email: "a@b.c", firstName: null, lastName: null, value: null },
+      { phone: "380502223344", email: null, firstName: null, lastName: null, value: 80 },
+    ],
+  });
+  assert.equal(received, 1);
+  assert.equal(calls.length, 1);
+  const payload = JSON.parse(new URLSearchParams(calls[0]).get("payload") || "{}") as {
+    schema: string[];
+    data: Array<Array<string | number>>;
+  };
+  assert.deepEqual(payload.schema, ["PHONE", "EMAIL", "FN", "LN", "COUNTRY", "LOOKALIKE_VALUE"]);
+  assert.equal(payload.data.length, 1);
+  assert.equal(payload.data[0][0], sha256Hex("380502223344"));
+  assert.equal(payload.data[0][5], 80);
+  assert.equal(payload.data.some((row) => row.includes("")), true);
+  assert.equal(payload.data.some((row) => row[5] === ""), false);
+  assert.equal(calls[0].includes(sha256Hex("380501112233")), false);
+
+  const skipped = createMetaAudienceGraph(async () => {
+    throw new Error("Meta must not be called");
+  });
+  const none = await skipped.replaceUsers({
+    audienceId: "555",
+    accessToken: TOKEN,
+    version: "v21.0",
+    valueBased: true,
+    people: [{ phone: "380501112233", email: null, firstName: null, lastName: null, value: null }],
+  });
+  assert.equal(none, 0);
 });
 
 test("graph errors do not echo samples, tokens or phones", async () => {

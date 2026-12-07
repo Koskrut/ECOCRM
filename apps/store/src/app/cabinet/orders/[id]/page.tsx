@@ -9,9 +9,11 @@ import {
   formatCabinetLineMoney,
   formatCabinetMoney,
   formatCabinetDate,
+  formatCabinetDateShort,
   orderStatusLabel,
   paymentMethodLabel,
 } from "@/lib/cabinet-utils";
+import { hasUnpaidDebt, PayOrderButton } from "@/components/cabinet/PayOrderButton";
 
 function DeliverySummary({ data }: { data: unknown }) {
   const d = data as Record<string, unknown> | null;
@@ -80,6 +82,8 @@ export default function CabinetOrderPage() {
     );
   }
 
+  const unpaid = hasUnpaidDebt(order.debtAmount);
+
   return (
     <div>
       <Link
@@ -101,6 +105,11 @@ export default function CabinetOrderPage() {
         Сума: {formatCabinetMoney(order.totalAmount, order.currency, order.exchangeRate)} (оплачено:{" "}
         {formatCabinetMoney(order.paidAmount, order.currency, order.exchangeRate)})
       </p>
+      {unpaid ? (
+        <p className="mt-1 text-sm font-medium text-amber-800">
+          До сплати: {formatCabinetMoney(order.debtAmount, order.currency, order.exchangeRate)}
+        </p>
+      ) : null}
       {(order.deliveryMethod || order.paymentMethod) && (
         <p className="mt-1 text-sm text-zinc-500">
           {[deliveryMethodLabel(order.deliveryMethod), paymentMethodLabel(order.paymentMethod)]
@@ -108,6 +117,21 @@ export default function CabinetOrderPage() {
             .join(" · ")}
         </p>
       )}
+      {order.ttn ? (
+        <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <h3 className="text-sm font-medium text-zinc-500">Нова Пошта</h3>
+          <p className="mt-1 text-sm text-zinc-900">ТТН: {order.ttn.documentNumber}</p>
+          {order.ttn.statusText ? (
+            <p className="mt-1 text-sm text-zinc-600">{order.ttn.statusText}</p>
+          ) : null}
+          {order.ttn.estimatedDeliveryDate ? (
+            <p className="mt-1 text-sm text-zinc-600">
+              Орієнтовна дата: {formatCabinetDateShort(order.ttn.estimatedDeliveryDate)}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {unpaid ? <PayOrderButton orderId={order.id} className="mt-4" /> : null}
       <DeliverySummary data={order.deliveryData} />
       {order.comment && (
         <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">

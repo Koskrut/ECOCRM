@@ -40,9 +40,14 @@ export class StoreCheckoutPaymentLinkService {
       throw new UnauthorizedException("Недійсне посилання на оплату");
     }
 
-    const orderId = payload.orderId.trim();
-    const contactId = payload.contactId.trim();
+    return this.createPaymentLinkForContact(payload.orderId.trim(), payload.contactId.trim());
+  }
 
+  /** Cabinet: authenticated contact pays an unpaid STORE order. */
+  async createPaymentLinkForContact(
+    orderId: string,
+    contactId: string,
+  ): Promise<{ publicToken: string; payPath: string }> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       select: {

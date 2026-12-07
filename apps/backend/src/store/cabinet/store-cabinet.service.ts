@@ -3,6 +3,12 @@ import { randomBytes } from "crypto";
 import { hashPassword } from "../../auth/password";
 import { PrismaService } from "../../prisma/prisma.service";
 
+type TtnSummary = {
+  documentNumber: string;
+  statusText: string | null;
+  estimatedDeliveryDate: string | null;
+};
+
 @Injectable()
 export class StoreCabinetService {
   constructor(private readonly prisma: PrismaService) {}
@@ -53,7 +59,7 @@ export class StoreCabinetService {
 
   async updateMe(
     contactId: string,
-    dto: { firstName?: string; lastName?: string; email?: string | null },
+    dto: { firstName?: string; lastName?: string; email?: string | null; region?: string | null },
   ) {
     const contact = await this.prisma.contact.findUnique({
       where: { id: contactId },
@@ -62,9 +68,13 @@ export class StoreCabinetService {
     if (!contact) throw new NotFoundException("Contact not found");
     if (!contact.customer) throw new ForbiddenException("Customer account not found");
 
-    const contactData: { firstName?: string; lastName?: string } = {};
+    const contactData: { firstName?: string; lastName?: string; region?: string | null } = {};
     if (dto.firstName !== undefined) contactData.firstName = dto.firstName.trim();
     if (dto.lastName !== undefined) contactData.lastName = dto.lastName.trim();
+    if (dto.region !== undefined) {
+      const trimmed = dto.region?.trim() || null;
+      contactData.region = trimmed;
+    }
 
     const customerData: { email?: string | null } = {};
     if (dto.email !== undefined) customerData.email = dto.email?.trim() || null;
@@ -136,6 +146,43 @@ export class StoreCabinetService {
     };
   }
 
+  private async resolveLatestTtn(orderId: string): Promise<TtnSummary | null> {
+    const ttnSelect = {
+      documentNumber: true,
+      statusText: true,
+      estimatedDeliveryDate: true,
+    } as const;
+
+    const direct = await this.prisma.orderTtn.findFirst({
+      where: { orderId },
+      orderBy: { updatedAt: "desc" },
+      select: ttnSelect,
+    });
+    if (direct?.documentNumber) {
+      return {
+        documentNumber: direct.documentNumber,
+        statusText: direct.statusText ?? null,
+        estimatedDeliveryDate: direct.estimatedDeliveryDate
+          ? direct.estimatedDeliveryDate.toISOString()
+          : null,
+      };
+    }
+
+    const viaShipment = await this.prisma.orderTtn.findFirst({
+      where: { shipment: { orderId } },
+      orderBy: { updatedAt: "desc" },
+      select: ttnSelect,
+    });
+    if (!viaShipment?.documentNumber) return null;
+    return {
+      documentNumber: viaShipment.documentNumber,
+      statusText: viaShipment.statusText ?? null,
+      estimatedDeliveryDate: viaShipment.estimatedDeliveryDate
+        ? viaShipment.estimatedDeliveryDate.toISOString()
+        : null,
+    };
+  }
+
   async getOrderById(contactId: string, orderId: string) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, clientId: contactId },
@@ -144,6 +191,7 @@ export class StoreCabinetService {
       },
     });
     if (!order) throw new NotFoundException("Order not found");
+    const ttn = await this.resolveLatestTtn(order.id);
     return {
       id: order.id,
       orderNumber: order.orderNumber,
@@ -158,6 +206,7 @@ export class StoreCabinetService {
       deliveryData: order.deliveryData,
       comment: order.comment,
       createdAt: order.createdAt,
+      ttn,
       items: order.items.map((i) => ({
         id: i.id,
         productId: i.productId,

@@ -1,3 +1,4 @@
+import type { AttributionSnapshot } from "@/lib/attribution";
 import { readMetaClickIds, trackStoreAddToCart } from "@/lib/meta-promo";
 import { trackEvent } from "@/lib/tracking";
 import { getTelegramCabinetToken, getTelegramStoreToken } from "@/lib/telegram-session";
@@ -264,6 +265,7 @@ export async function checkout(body: {
   fbp?: string;
   fbc?: string;
   fbclid?: string;
+  attribution?: AttributionSnapshot;
   eventSourceUrl?: string;
 }) {
   return api<{
@@ -430,12 +432,19 @@ export async function patchMe(body: {
   firstName?: string;
   lastName?: string;
   email?: string | null;
+  region?: string | null;
 }) {
   return api<Awaited<ReturnType<typeof getMe>>>("/me", {
     method: "PATCH",
     body,
   });
 }
+
+export type CabinetOrderTtn = {
+  documentNumber: string;
+  statusText: string | null;
+  estimatedDeliveryDate: string | null;
+};
 
 export async function getOrders(page = 1, pageSize = 20) {
   const q = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
@@ -474,6 +483,7 @@ export async function getOrder(id: string) {
     deliveryData: unknown;
     comment: string | null;
     createdAt: string;
+    ttn: CabinetOrderTtn | null;
     items: Array<{
       id: string;
       productId: string;
@@ -485,6 +495,19 @@ export async function getOrder(id: string) {
       lineTotal: number;
     }>;
   }>("/orders/" + id);
+}
+
+export async function createCabinetOrderPaymentLink(orderId: string) {
+  return api<{ publicToken: string; payPath: string }>(
+    "/orders/" + encodeURIComponent(orderId) + "/payment-link",
+    { method: "POST" },
+  );
+}
+
+export async function deleteShippingProfile(profileId: string) {
+  return api<{ ok: boolean }>("/me/shipping-profiles/" + encodeURIComponent(profileId), {
+    method: "DELETE",
+  });
 }
 
 export async function getPayments(page = 1, pageSize = 20) {

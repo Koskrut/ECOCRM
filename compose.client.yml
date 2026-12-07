@@ -80,6 +80,7 @@ services:
       WORKFLOW_EXTERNAL_ACTION_TIMEOUT_MS: ${WORKFLOW_EXTERNAL_ACTION_TIMEOUT_MS:-30000}
       WORKFLOW_EXTERNAL_ACTION_CONCURRENCY: ${WORKFLOW_EXTERNAL_ACTION_CONCURRENCY:-5}
       FUEL_RECEIPTS_DIR: ${FUEL_RECEIPTS_DIR:-/data/fuel-receipts}
+      TASK_ATTACHMENTS_DIR: ${TASK_ATTACHMENTS_DIR:-/data/task-attachments}
 
       # Self-hosted OSRM (visit km / polylines / GPS snap). Without the sidecar, routes fall back to haversine.
       OSRM_BASE_URL: ${OSRM_BASE_URL:-http://osrm:5000}
@@ -90,6 +91,7 @@ services:
       - ${LICENSE_FILE_PATH_HOST:-/dev/null}:${LICENSE_FILE_PATH:-/run/secrets/license.json}:ro
       - license_cache:/data
       - fuel_receipts:/data/fuel-receipts
+      - task_attachments:/data/task-attachments
     ports:
       - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-3001}:3001"
 
@@ -136,3 +138,5 @@ volumes:
     name: ${LICENSE_CACHE_VOLUME:-crm_license_cache}
   fuel_receipts:
     name: ${FUEL_RECEIPTS_VOLUME:-crm_fuel_receipts}
+  task_attachments:
+    name: ${TASK_ATTACHMENTS_VOLUME:-crm_task_attachments}

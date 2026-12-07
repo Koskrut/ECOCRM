@@ -60,12 +60,17 @@ function ThankYouContent() {
     }
     setErr(null);
     try {
-      await fetch("/api/store/customer/set-password", {
+      const res = await fetch("/api/store/customer/set-password", {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: setPasswordToken, password }),
       });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { message?: string } | null;
+        setErr(data?.message?.trim() || "Не вдалося зберегти пароль.");
+        return;
+      }
       setSent(true);
     } catch {
       setErr("Не вдалося зберегти пароль.");

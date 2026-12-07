@@ -8,15 +8,36 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
+  UploadedFiles,
+  UseFilters,
+  UseInterceptors,
 } from "@nestjs/common";
+import { FilesInterceptor } from "@nestjs/platform-express";
 import type { TaskStatus } from "@prisma/client";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import type { AuthUser } from "../auth/auth.types";
+import { TaskAttachmentUploadFilter } from "./task-attachments.filter";
+import { TaskAttachmentsService } from "./task-attachments.service";
+import {
+  TASK_ATTACHMENT_MAX_BYTES,
+  TASK_ATTACHMENT_MAX_FILES,
+  type IncomingAttachment,
+} from "./task-attachments.util";
 import { TasksService } from "./tasks.service";
 
+const attachmentUpload = FilesInterceptor("files", TASK_ATTACHMENT_MAX_FILES, {
+  limits: { fileSize: TASK_ATTACHMENT_MAX_BYTES },
+});
+
 @Controller("tasks")
+@UseFilters(TaskAttachmentUploadFilter)
 export class TasksController {
-  constructor(private readonly tasks: TasksService) {}
+  constructor(
+    private readonly tasks: TasksService,
+    private readonly attachments: TaskAttachmentsService,
+  ) {}
 
   @Get()
   async list(
@@ -154,14 +175,52 @@ export class TasksController {
   }
 
   @Post(":id/comments")
+  @UseInterceptors(attachmentUpload)
   async addComment(
     @Param("id") id: string,
     @Body() body: Record<string, unknown>,
+    @UploadedFiles() files: IncomingAttachment[] | undefined,
     @Req() req: Request & { user?: AuthUser },
   ) {
     if (!req.user) {
       throw new BadRequestException("User is required");
     }
+    const uploaded = files ?? [];
+    if (uploaded.length > 0) {
+      return this.attachments.addCommentWithFiles(id, String(body.body ?? ""), uploaded, req.user);
+    }
     return this.tasks.addComment(id, String(body.body ?? ""), req.user);
+  }
+
+  @Get(":id/attachments")
+  async listAttachments(@Param("id") id: string, @Req() req: Request & { user?: AuthUser }) {
+    return this.attachments.listForTask(id, req?.user);
+  }
+
+  @Post(":id/attachments")
+  @UseInterceptors(attachmentUpload)
+  async addAttachments(
+    @Param("id") id: string,
+    @UploadedFiles() files: IncomingAttachment[] | undefined,
+    @Req() req: Request & { user?: AuthUser },
+  ) {
+    return this.attachments.addToTask(id, files ?? [], req?.user);
+  }
+
+  @Get(":id/attachments/:attachmentId")
+  async downloadAttachment(
+    @Param("id") id: string,
+    @Param("attachmentId") attachmentId: string,
+    @Req() req: Request & { user?: AuthUser },
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const file = await this.attachments.open(id, attachmentId, req?.user);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    return new StreamableFile(file.stream, {
+      type: file.mimeType,
+      disposition: file.disposition,
+      length: file.sizeBytes,
+    });
   }
 }

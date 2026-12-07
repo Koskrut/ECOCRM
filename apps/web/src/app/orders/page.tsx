@@ -840,7 +840,7 @@ function OrdersPageContent() {
                   placeholder={
                     view === "returns"
                       ? "Пошук за клієнтом, компанією, номером, ТТН, кодом"
-                      : "Пошук за номером, клієнтом, компанією, ТТН, товаром"
+                      : "Пошук за номером, клієнтом, компанією, ТТН, артикулом"
                   }
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none"
                   type="search"

@@ -185,6 +185,7 @@ function TaskTableRow({
   onCancel: () => void;
 }) {
   const commentCount = task._count?.comments ?? 0;
+  const fileCount = task._count?.attachments ?? 0;
   const extraAssignees = task.collaborators?.length ?? 0;
   const isActive = task.status === "OPEN" || task.status === "IN_PROGRESS";
 
@@ -195,11 +196,16 @@ function TaskTableRow({
     >
       <td className="max-w-xs px-4 py-3">
         <p className="line-clamp-2 font-medium text-zinc-900">{task.title}</p>
-        {(task.body?.trim() || commentCount > 0) && (
+        {(task.body?.trim() || commentCount > 0 || fileCount > 0) && (
           <div className="mt-1 flex flex-wrap gap-1">
             {task.body?.trim() ? (
               <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
                 {t.tableMeta.hasDescription}
+              </span>
+            ) : null}
+            {fileCount > 0 ? (
+              <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
+                {fileCount} {t.tableMeta.files}
               </span>
             ) : null}
             {commentCount > 0 ? (

@@ -9,6 +9,7 @@ import { apiHttp } from "@/lib/api/client";
 import { authApi } from "@/lib/api/resources/auth";
 import { tasksApi, type Task } from "@/lib/api/resources/tasks";
 import { strings } from "@/locales";
+import { TaskFilePicker, attachmentErrorMessage } from "./TaskAttachments";
 import {
   TaskEntityLinker,
   entityLinkToIds,
@@ -46,6 +47,8 @@ export function TaskCreateModal({ open, onClose, onCreated, preset }: Props) {
   const [collaboratorIds, setCollaboratorIds] = useState<string[]>([]);
   const [link, setLink] = useState<TaskEntityLinkValue>(null);
   const [users, setUsers] = useState<UserOption[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const [createdTask, setCreatedTask] = useState<Task | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,6 +58,8 @@ export function TaskCreateModal({ open, onClose, onCreated, preset }: Props) {
     setDueAt("");
     setBody(preset?.initialBody?.trim() || "");
     setCollaboratorIds([]);
+    setFiles([]);
+    setCreatedTask(null);
     setError(null);
     if (preset?.contactId) {
       setLink({
@@ -120,25 +125,37 @@ export function TaskCreateModal({ open, onClose, onCreated, preset }: Props) {
   if (!open) return null;
 
   const submit = async () => {
-    if (!title.trim()) {
+    if (!createdTask && !title.trim()) {
       setError(t.errors.titleRequired);
       return;
     }
     setSaving(true);
     setError(null);
+    let task = createdTask;
     try {
-      const created = await tasksApi.create({
-        title: title.trim(),
-        body: body.trim() || undefined,
-        dueAt: datetimeLocalKyivToIso(dueAt) ?? undefined,
-        assigneeId: assigneeId || undefined,
-        collaboratorIds: collaboratorIds.length > 0 ? collaboratorIds : undefined,
-        ...entityLinkToIds(link),
-      });
-      onCreated(created);
+      if (!task) {
+        task = await tasksApi.create({
+          title: title.trim(),
+          body: body.trim() || undefined,
+          dueAt: datetimeLocalKyivToIso(dueAt) ?? undefined,
+          assigneeId: assigneeId || undefined,
+          collaboratorIds: collaboratorIds.length > 0 ? collaboratorIds : undefined,
+          ...entityLinkToIds(link),
+        });
+        if (files.length > 0) setCreatedTask(task);
+      }
+      if (files.length > 0) {
+        await tasksApi.uploadAttachments(task.id, files);
+      }
+      onCreated(task);
       scheduleModalClose(onClose);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t.errors.createFailed);
+      if (task && !createdTask) {
+        onCreated(task);
+        setError(t.attachments.createdButUploadFailed);
+      } else {
+        setError(attachmentErrorMessage(e, task ? t.attachments.uploadFailed : t.errors.createFailed));
+      }
     } finally {
       setSaving(false);
     }
@@ -236,6 +253,18 @@ export function TaskCreateModal({ open, onClose, onCreated, preset }: Props) {
               className="mt-1 w-full rounded border border-zinc-200 px-2 py-1.5 text-sm"
             />
           </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-600">{t.attachments.title}</label>
+            <div className="mt-1">
+              <TaskFilePicker
+                files={files}
+                onChange={setFiles}
+                disabled={saving}
+                onError={setError}
+              />
+            </div>
+            <p className="mt-1 text-[11px] text-zinc-400">{t.attachments.hint}</p>
+          </div>
           <TaskEntityLinker
             value={link}
             onChange={setLink}
@@ -252,7 +281,13 @@ export function TaskCreateModal({ open, onClose, onCreated, preset }: Props) {
             disabled={saving}
             className="rounded-lg bg-accent-gradient px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
-            {saving ? t.actions.creating : t.actions.create}
+            {saving
+              ? createdTask
+                ? t.attachments.uploading
+                : t.actions.creating
+              : createdTask
+                ? t.attachments.upload
+                : t.actions.create}
           </button>
           <button
             type="button"

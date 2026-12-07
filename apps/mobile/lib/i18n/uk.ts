@@ -820,6 +820,9 @@ export const uk = {
     saved: "Замовлення збережено",
     editLocked: "Це замовлення не можна редагувати на поточному етапі",
     paidDebt: "Оплачено / борг",
+    visitSource: "Джерело візиту",
+    fromAds: "З реклами",
+    organic: "Органіка",
   },
   paymentLink: {
     title: "Посилання на оплату",

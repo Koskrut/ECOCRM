@@ -127,7 +127,8 @@ export default async function ProductPage({ params }: PageProps) {
             <h1 className="font-heading text-xl font-semibold text-zinc-900 sm:text-2xl">
               {product.name}
             </h1>
-            {system ? <p className="mt-2 text-sm text-zinc-600">{system.name}</p> : null}
+            <p className="mt-2 text-sm text-zinc-500">Артикул: {product.sku}</p>
+            {system ? <p className="mt-1 text-sm text-zinc-600">{system.name}</p> : null}
             {priced ? (
               <>
                 <p className="mt-3 sm:mt-4 text-2xl font-semibold text-[var(--primary)] sm:text-3xl">

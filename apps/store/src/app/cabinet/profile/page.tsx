@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getMe, patchMe } from "@/lib/api";
+import { getCheckoutRegions, getMe, patchMe } from "@/lib/api";
 import { formatPhoneDisplay } from "@/lib/formatPhone";
 import { Button } from "@/components/Button";
 
@@ -10,21 +10,24 @@ const inputClass =
 
 export default function CabinetProfilePage() {
   const [me, setMe] = useState<Awaited<ReturnType<typeof getMe>> | null>(null);
+  const [regions, setRegions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
-  const [form, setForm] = useState({ firstName: "", lastName: "", email: "" });
+  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", region: "" });
 
   useEffect(() => {
-    getMe()
-      .then((data) => {
+    Promise.all([getMe(), getCheckoutRegions().catch(() => ({ items: [] as string[] }))])
+      .then(([data, regionsRes]) => {
         setMe(data);
+        setRegions(regionsRes.items ?? []);
         setForm({
           firstName: data.firstName ?? "",
           lastName: data.lastName ?? "",
           email: data.email ?? "",
+          region: data.region ?? "",
         });
       })
       .catch(() => setErr("Не вдалося завантажити профіль"))
@@ -40,8 +43,15 @@ export default function CabinetProfilePage() {
         firstName: form.firstName.trim() || undefined,
         lastName: form.lastName.trim() || undefined,
         email: form.email.trim() || null,
+        region: form.region.trim() || null,
       });
       setMe(updated);
+      setForm({
+        firstName: updated.firstName ?? "",
+        lastName: updated.lastName ?? "",
+        email: updated.email ?? "",
+        region: updated.region ?? "",
+      });
       setEditing(false);
     } catch {
       setSaveErr("Не вдалося зберегти зміни");
@@ -116,6 +126,26 @@ export default function CabinetProfilePage() {
                 maxLength={255}
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wider text-zinc-500">
+                Область
+              </label>
+              <select
+                className={inputClass}
+                value={form.region}
+                onChange={(e) => setForm((f) => ({ ...f, region: e.target.value }))}
+              >
+                <option value="">Оберіть область</option>
+                {regions.map((region) => (
+                  <option key={region} value={region}>
+                    {region}
+                  </option>
+                ))}
+                {form.region && !regions.includes(form.region) ? (
+                  <option value={form.region}>{form.region}</option>
+                ) : null}
+              </select>
+            </div>
             <div className="flex gap-2">
               <Button type="submit" disabled={saving}>
                 {saving ? "Збереження…" : "Зберегти"}
@@ -129,6 +159,7 @@ export default function CabinetProfilePage() {
                     firstName: me.firstName ?? "",
                     lastName: me.lastName ?? "",
                     email: me.email ?? "",
+                    region: me.region ?? "",
                   });
                   setSaveErr(null);
                 }}
@@ -160,6 +191,12 @@ export default function CabinetProfilePage() {
                   Email
                 </dt>
                 <dd className="mt-1 text-zinc-900">{me.email || "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  Область
+                </dt>
+                <dd className="mt-1 text-zinc-900">{me.region || "—"}</dd>
               </div>
               {me.telegramLinked && (
                 <div>

@@ -714,6 +714,7 @@ model User {
   cannedResponses            CannedResponse[]
   tasks                      Task[]
   taskComments               TaskComment[]
+  taskAttachments            TaskAttachment[]
   taskCollaborations         TaskCollaborator[]
   taskCollaboratorsAdded     TaskCollaborator[] @relation("TaskCollaboratorAddedBy")
   companies                  Company[]
@@ -2055,6 +2056,9 @@ model Order {
 
   fxWriteOffBy User? @relation("OrderFxWriteOffBy", fields: [fxWriteOffByUserId], references: [id], onDelete: SetNull)
 
+  storeAttribution      OrderAttribution?
+  marketingConversions  MarketingConversion[]
+
   @@unique([legacySource, legacyId])
   @@index([companyId])
   @@index([clientId])
@@ -2461,6 +2465,7 @@ model Task {
   call      Call?    @relation("MissedCallTask", fields: [callId], references: [id], onDelete: SetNull)
   dailyWorkPlanItems DailyWorkPlanItem[]
   comments           TaskComment[]
+  attachments        TaskAttachment[]
   collaborators      TaskCollaborator[]
 
   @@unique([legacySource, legacyId])
@@ -2480,10 +2485,31 @@ model TaskComment {
   body      String
   createdAt DateTime @default(now())
 
-  task   Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  task        Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author      User             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  attachments TaskAttachment[]
 
   @@index([taskId, createdAt])
+}
+
+/// Файл, прикріплений до завдання (commentId = null) або до відповіді.
+model TaskAttachment {
+  id           String   @id @default(cuid())
+  taskId       String
+  commentId    String?
+  uploadedById String?
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  storageKey   String   @unique
+  createdAt    DateTime @default(now())
+
+  task       Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  comment    TaskComment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  uploadedBy User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+  @@index([commentId])
 }
 
 model TaskCollaborator {
@@ -4544,10 +4570,54 @@ model MarketingConversion {
 
   lead    Lead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)
   payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  /// Store checkout purchase. Lead stays empty; CAPI Purchase is sent on its own path.
+  orderId String?
+  order   Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
   @@index([status, nextAttemptAt])
   @@index([leadId])
   @@index([paymentId])
+  @@index([orderId])
+}
+
+/// Visit snapshot for a store order. countsTowardAds is a paid click, not every site visit.
+model OrderAttribution {
+  id       String @id @default(cuid())
+  orderId  String @unique
+  order    Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  fbp    String?
+  fbc    String?
+  fbclid String?
+  gclid  String?
+  ttclid String?
+
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  utmContent  String?
+  utmTerm     String?
+  referrer    String?
+  pageUrl     String?
+
+  firstTouch  Json?
+  latestTouch Json?
+
+  platform           MarketingPlatform?
+  campaignExternalId String?
+  adSetExternalId    String?
+  adExternalId       String?
+  campaignName       String?
+  adSetName          String?
+  adName             String?
+  displayName        String?
+  countsTowardAds    Boolean @default(false)
+  resolvedFrom       String?
+
+  createdAt DateTime @default(now())
+
+  @@index([countsTowardAds, platform])
+  @@index([platform, campaignExternalId])
 }
 
 model MarketingAudience {

@@ -41,5 +41,6 @@ apps/web/test-results/
 
 # local env
 apps/backend/dev.db
+apps/backend/data/
 apps/backend/.env 
 # 08d84d3 (chore: stop tracking backend .env)

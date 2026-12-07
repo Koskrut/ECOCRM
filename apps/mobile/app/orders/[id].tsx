@@ -410,6 +410,16 @@ export default function OrderDetailScreen() {
           />
         ) : null}
 
+        {order.storeAttribution ? (
+          <Card style={{ marginBottom: theme.spacing.md }}>
+            <Text style={theme.typography.body}>
+              {t("orders.visitSource")}: {order.storeAttribution.fromAds ? t("orders.fromAds") : t("orders.organic")}
+              {order.storeAttribution.campaignName ? ` · ${order.storeAttribution.campaignName}` : ""}
+              {order.storeAttribution.adSetName ? ` · ${order.storeAttribution.adSetName}` : ""}
+            </Text>
+          </Card>
+        ) : null}
+
         {order.comment ? (
           <Card style={{ marginBottom: theme.spacing.md }}>
             <Text style={theme.typography.body}>{order.comment}</Text>

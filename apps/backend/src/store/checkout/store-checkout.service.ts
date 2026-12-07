@@ -3,6 +3,8 @@ import {
   NpDeliveryType,
   NpRecipientType,
   OrderSource,
+  PaymentMethod,
+  PaymentType,
   ReservationHardness,
   ReservationStatus,
 } from "@prisma/client";
@@ -12,6 +14,7 @@ import { hashPassword } from "../../auth/password";
 import { ContactsService } from "../../contacts/contacts.service";
 import { getPhoneNormalizedDigits, normalizePhoneToE164 } from "../../common/phone.utils";
 import { IntegrationPortsService } from "../../integration-ports/integration-ports.service";
+import { MarketingAttributionService } from "../../marketing/marketing-attribution.service";
 import { OrderSaleAssignedNotifierService } from "../../notifications/order-sale-assigned-notifier.service";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -69,6 +72,7 @@ export class StoreCheckoutService {
     private readonly paymentLinks: StoreCheckoutPaymentLinkService,
     @Inject(forwardRef(() => OrderSaleAssignedNotifierService))
     private readonly saleAssignedNotifier: OrderSaleAssignedNotifierService,
+    private readonly marketingAttribution: MarketingAttributionService,
   ) {}
 
   /**
@@ -467,8 +471,12 @@ export class StoreCheckoutService {
           comment,
           discountAmount: spend.discountUsd,
           deliveryMethod: dto.deliveryMethod ?? undefined,
-          paymentMethod: dto.paymentMethod ?? undefined,
-          paymentType: dto.paymentType ?? undefined,
+          // Website omits payment fields → prepaid FOP. Bot may send CASH (COD) or FOP.
+          paymentMethod: dto.paymentMethod ?? PaymentMethod.FOP,
+          paymentType:
+            (dto.paymentMethod ?? PaymentMethod.FOP) === PaymentMethod.CASH
+              ? dto.paymentType
+              : (dto.paymentType ?? PaymentType.PREPAYMENT),
           deliveryData: (orderDeliveryData ?? undefined) as CreateOrderDto["deliveryData"],
           bankAccountId: bankAccountId ?? undefined,
         },
@@ -527,6 +535,22 @@ export class StoreCheckoutService {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(`store checkout price read failed for ${order.id}: ${message}`);
+    }
+
+    try {
+      await this.marketingAttribution.rememberStoreOrder({
+        orderId: order.id,
+        valueAmount: value,
+        valueCurrency: currency || "USD",
+        fbp: dto.fbp,
+        fbc: dto.fbc,
+        fbclid: dto.fbclid,
+        eventSourceUrl: dto.eventSourceUrl,
+        attribution: dto.attribution ?? null,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`store checkout attribution failed for ${order.id}: ${message}`);
     }
 
     return {

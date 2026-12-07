@@ -6,7 +6,17 @@ import {
   SMALL_AUDIENCE_LIMIT,
   type StoredMetaAudiences,
 } from "./meta-audience.types";
-import type { MetaAudienceGraph } from "./meta-audience.graph";
+import { uploadableAudiencePeople, type MetaAudienceGraph } from "./meta-audience.graph";
+
+/** A rates outage makes every non-UAH buyer look valueless. Replacing the list would delete them. */
+export function shouldKeepValueBasedAudience(input: {
+  valueBased: boolean;
+  ratesAvailable: boolean;
+  crmCount: number;
+  uploadCount: number;
+}): boolean {
+  return input.valueBased && !input.ratesAvailable && input.crmCount > input.uploadCount;
+}
 
 export async function executeMetaAudienceSync(input: {
   stored: StoredMetaAudiences;
@@ -46,12 +56,31 @@ export async function executeMetaAudienceSync(input: {
         });
         await input.persist(stored);
       }
+      const uploadPeople = uploadableAudiencePeople(people, catalog.valueBased);
       state.crmCount = people.length;
       state.syncedAt = input.source.now.toISOString();
       state.error = null;
-      if (people.length === 0) {
-        state.status = "empty";
+      if (
+        shouldKeepValueBasedAudience({
+          valueBased: catalog.valueBased,
+          ratesAvailable: input.source.rates != null,
+          crmCount: people.length,
+          uploadCount: uploadPeople.length,
+        })
+      ) {
+        state.status = "error";
+        state.error = "Немає курсів валют, value-based список у Meta не замінено";
         state.warning = null;
+        await input.persist(stored);
+        continue;
+      }
+      if (uploadPeople.length === 0) {
+        state.status = people.length === 0 ? "empty" : "ok";
+        state.metaReceived = people.length === 0 ? null : 0;
+        state.warning = null;
+        if (people.length > 0) {
+          state.error = "Немає числового LOOKALIKE_VALUE, список у Meta не замінено";
+        }
         await input.persist(stored);
         continue;
       }
@@ -59,11 +88,11 @@ export async function executeMetaAudienceSync(input: {
         audienceId: state.audienceId,
         accessToken: stored.accessToken || "",
         version: input.version,
-        people,
+        people: uploadPeople,
         valueBased: catalog.valueBased,
       });
       state.status = "ok";
-      state.warning = people.length < SMALL_AUDIENCE_LIMIT ? "small" : null;
+      state.warning = uploadPeople.length < SMALL_AUDIENCE_LIMIT ? "small" : null;
       await input.persist(stored);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { resolveMarketingAttribution } from "../marketing-attribution";
+import { checkoutClick, describeStoreAttribution, resolveMarketingAttribution } from "../marketing-attribution";
+import { publicOrderAttribution } from "../../orders/order-store-attribution";
 import { classifyLeadPayment } from "../marketing-metrics";
 import { decideNewLead, decidePurchase, decideQualitySignal } from "../marketing-signals";
 import { businessMinutesBetween, dayMatured, leadMatured } from "../marketing-time";
@@ -38,6 +39,87 @@ test("gclid is Google and organic google is still the site", () => {
   });
   assert.equal(organic.countsTowardAds, false);
   assert.equal(organic.platform, null);
+});
+
+test("store checkout with fbclid is a paid Meta visit and can name the campaign and ad set", () => {
+  const click = checkoutClick({
+    fbclid: "IwAR123",
+    attribution: {
+      utmSource: "facebook",
+      utmMedium: "paid",
+      utmCampaign: "120000",
+      utmContent: "333",
+      utmTerm: "222",
+      fbclid: "IwAR123",
+      firstTouch: { fbclid: "old", utmCampaign: "120000" },
+      latestTouch: { fbclid: "IwAR123", utmCampaign: "120000" },
+    },
+  });
+  assert.equal(click?.fbclid, "IwAR123");
+  assert.equal(click?.utmCampaign, "120000");
+  const decision = resolveMarketingAttribution({ click, knownCampaignIds: ["120000"] });
+  assert.equal(decision.platform, "META");
+  assert.equal(decision.countsTowardAds, true);
+  assert.equal(decision.campaignExternalId, "120000");
+  const named = describeStoreAttribution({
+    decision,
+    click,
+    entities: [
+      { platform: "META", level: "CAMPAIGN", externalId: "120000", parentExternalId: null, name: "Весна" },
+      { platform: "META", level: "AD_SET", externalId: "222", parentExternalId: "120000", name: "Лікарі" },
+      { platform: "META", level: "AD", externalId: "333", parentExternalId: "222", name: "Креатив 1" },
+    ],
+  });
+  assert.equal(named.campaignName, "Весна");
+  assert.equal(named.adSetExternalId, "222");
+  assert.equal(named.adSetName, "Лікарі");
+  assert.equal(named.adName, "Креатив 1");
+  const card = publicOrderAttribution({
+    countsTowardAds: true,
+    platform: "META",
+    campaignName: named.campaignName,
+    adSetName: named.adSetName,
+    adName: named.adName,
+    utmSource: "facebook",
+    utmCampaign: "120000",
+    fbclid: "IwAR123",
+    fbp: "fb.1.1.browser",
+  });
+  assert.equal(card?.fromAds, true);
+  assert.equal(card?.campaignName, "Весна");
+  assert.equal(card?.adSetName, "Лікарі");
+  assert.equal("fbp" in (card ?? {}), false);
+});
+
+test("store checkout without a paid click stays organic", () => {
+  const click = checkoutClick({
+    attribution: { utmSource: "google", utmMedium: "organic", referrer: "https://www.google.com/" },
+  });
+  const decision = resolveMarketingAttribution({ click });
+  assert.equal(decision.countsTowardAds, false);
+  assert.equal(decision.platform, null);
+  const card = publicOrderAttribution({
+    countsTowardAds: false,
+    resolvedFrom: "site",
+    utmSource: "google",
+    utmMedium: "organic",
+  });
+  assert.equal(card?.fromAds, false);
+  assert.equal(card?.utmSource, "google");
+});
+
+test("an fbc cookie is a Meta click when the snapshot has no fbclid", () => {
+  const click = checkoutClick({ fbc: "fb.1.1700000000000.IwAR123" });
+  assert.equal(click?.fbclid, "IwAR123");
+  const decision = resolveMarketingAttribution({ click });
+  assert.equal(decision.platform, "META");
+  assert.equal(decision.countsTowardAds, true);
+  assert.equal(checkoutClick({ fbclid: "explicit", fbc: "fb.1.1700000000000.IwAR123" })?.fbclid, "explicit");
+  assert.equal(checkoutClick({ fbc: "not-a-cookie" }), null);
+});
+
+test("checkout without any visit tag has no click", () => {
+  assert.equal(checkoutClick({ attribution: { fbclid: null, utmSource: null }, fbclid: "  " }), null);
 });
 
 test("fbclid and ttclid pick their platforms", () => {

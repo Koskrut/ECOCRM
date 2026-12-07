@@ -339,6 +339,11 @@ export type Order = {
   companyId?: string | null;
   company?: { id: string; name: string } | null;
   comment?: string | null;
+  storeAttribution?: {
+    fromAds: boolean;
+    campaignName: string | null;
+    adSetName: string | null;
+  } | null;
   deliveryMethod?: string | null;
   deliveryData?: Record<string, unknown> | null;
   paymentType?: string | null;

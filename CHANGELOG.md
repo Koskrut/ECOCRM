@@ -4,7 +4,31 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.267**.)_
+_(планируемые изменения после **0.2.268**.)_
+
+## [0.2.268] — 2026-12-07
+
+### Summary
+
+Патч **0.2.268**: атрибуція store-замовлень у marketing; вкладення до задач; оплата з кабінету; захист Meta value-based audiences; пошук замовлень за артикулом.
+
+### Added
+
+- **OrderAttribution** + `MarketingConversion.orderId`: snapshot візиту на store checkout (`countsTowardAds` лише paid click); UI в OrderModal / marketing dashboard (`storePurchases`).
+- **Task attachments:** файли на задачу та коментар (`TaskAttachment`, multipart API + BFF); volume `TASK_ATTACHMENTS_DIR` / `task_attachments` у `compose.client.yml`.
+- **Store cabinet:** кнопка «Оплатити» (`PayOrderButton` → CRM pay link); профіль/адреси/список замовлень.
+
+### Changed
+
+- **Meta Audiences:** value-based список не замінюється при відсутності курсів / без `LOOKALIKE_VALUE`.
+- **Orders list search:** артикул `07.040` / `07040` без хибного матчу phone/TTN; TTN/product як і раніше.
+- **Store checkout:** default prepaid FOP для сайту; збереження attribution tags; systems/product SEO tweaks.
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.268`**.
+- **Міграції:** `20261207120000_order_store_attribution`, `20261207153000_task_attachments`. Після deploy: `prisma migrate deploy`.
+- Env/compose: `TASK_ATTACHMENTS_DIR` (default `/data/task-attachments`) + volume `task_attachments`.
 
 ## [0.2.267] — 2026-12-03
 

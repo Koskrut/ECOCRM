@@ -16,8 +16,12 @@ type Props = {
 export function ProductPageClient({ productId, inStock }: Props) {
   const router = useRouter();
   const { applyCart } = useCart();
+  const [qty, setQty] = useState(1);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const decQty = () => setQty((v) => Math.max(1, v - 1));
+  const incQty = () => setQty((v) => Math.min(999, v + 1));
 
   const handleAddToCart = async () => {
     if (!inStock || adding) return;
@@ -25,7 +29,7 @@ export function ProductPageClient({ productId, inStock }: Props) {
     setError(null);
     try {
       const sessionId = getCartSessionId();
-      const next = await addToCart(productId, 1, sessionId);
+      const next = await addToCart(productId, qty, sessionId);
       applyCart(next);
       navigateStorePath("/cart", (path) => router.push(path));
     } catch (e) {
@@ -43,14 +47,33 @@ export function ProductPageClient({ productId, inStock }: Props) {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-2">
+    <div className="flex flex-1 flex-col gap-3">
+      <div className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-white px-3 py-2">
+        <button
+          type="button"
+          onClick={decQty}
+          className="inline-flex h-10 w-10 items-center justify-center rounded-md text-zinc-700 transition hover:bg-[var(--surface)]"
+          aria-label="Зменшити кількість"
+        >
+          -
+        </button>
+        <span className="min-w-[2.5rem] text-center text-base font-medium text-zinc-900">{qty}</span>
+        <button
+          type="button"
+          onClick={incQty}
+          className="inline-flex h-10 w-10 items-center justify-center rounded-md text-zinc-700 transition hover:bg-[var(--surface)]"
+          aria-label="Збільшити кількість"
+        >
+          +
+        </button>
+      </div>
       <Button
         type="button"
         disabled={adding}
         onClick={handleAddToCart}
         className="min-h-[48px] flex-1 sm:min-h-[44px]"
       >
-        {adding ? "Додавання…" : "В кошик"}
+        {adding ? "Додавання…" : qty > 1 ? `В кошик · ${qty}` : "В кошик"}
       </Button>
       {error ? (
         <p className="text-sm text-red-600" role="alert">

@@ -209,6 +209,11 @@ export class StoreCheckoutDto {
   @IsString()
   fbclid?: string;
 
+  /** Same visit snapshot the public lead forms send: UTM, click ids, first and latest touch. */
+  @IsOptional()
+  @IsObject()
+  attribution?: Record<string, unknown>;
+
   @IsOptional()
   @IsString()
   eventSourceUrl?: string;
