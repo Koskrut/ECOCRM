@@ -4,7 +4,28 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.269**.)_
+_(планируемые изменения после **0.2.270**.)_
+
+## [0.2.270] — 2026-12-09
+
+### Summary
+
+Патч **0.2.270**: GPS «на місці» (`stationary`) без хибного FIELD_GPS_STALE; Telegram/cabinet pay link для CRM-замовлень з боргом.
+
+### Fixed
+
+- **GPS «на місці»:** нативна FGS-тикалка (60 с) оновлює `nativeLastSeenAt`, форс-запитує фікс після 3 хв тиші й шле `tracking-telemetry` без samples; бекенд показує `stationary` замість «немає GPS», якщо life-signal свіжий (без FIELD_GPS_STALE). Трек/км без штучних точок.
+- **Team field UI:** статус `stationary` + підпис «на місці з HH:MM»; сортування команди.
+
+### Changed
+
+- **Pay link:** `createPaymentLinkForContact` дозволяє неоплачені CRM-замовлення (не лише STORE) за ownership; Telegram bot повертає безпечні BadRequest-повідомлення замість тихого fail.
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.270`**.
+- Нових Prisma-міграцій немає.
+- Mobile GPS life-signal — нова EAS/Android збірка (FGS tick + telemetry).
 
 ## [0.2.269] — 2026-12-07
 

@@ -4089,6 +4089,7 @@ export const uk = {
     gpsStale: "Застарів",
     gpsNone: "GPS немає",
     gpsDisabled: "Вимкнено",
+    gpsStationary: "На місці з {time}",
     badgeApp: "Додаток",
     badgeGps: "GPS",
     badgeTrackingHealth: "Стан трекінгу",

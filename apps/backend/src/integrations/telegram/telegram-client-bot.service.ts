@@ -268,8 +268,7 @@ function withOnboardingFields(
   };
 }
 
-function clientSafeCheckoutError(err: unknown): string {
-  const fallback = "Помилка оформлення";
+function clientSafeBadRequestMessage(err: unknown, fallback: string): string {
   if (!(err instanceof BadRequestException)) return fallback;
   const response = err.getResponse();
   const raw =
@@ -282,6 +281,17 @@ function clientSafeCheckoutError(err: unknown): string {
   if (typeof text !== "string" || !text.trim() || text.length > 300) return fallback;
   if (/prisma|token|stack|sql|api\.telegram/i.test(text)) return fallback;
   return text;
+}
+
+function clientSafeCheckoutError(err: unknown): string {
+  return clientSafeBadRequestMessage(err, "Помилка оформлення");
+}
+
+function clientSafePayLinkError(err: unknown): string {
+  return clientSafeBadRequestMessage(
+    err,
+    "Посилання на оплату зараз недоступне. Напишіть менеджеру — допоможемо.",
+  );
 }
 
 type CatalogView = {
@@ -1615,16 +1625,29 @@ export class TelegramClientBotService {
       );
       return;
     }
-    const url = await this.buildPayUrl(orderId, resolved);
-    if (!url) {
+    try {
+      const url = await this.buildPayUrl(orderId, resolved, { surfaceBadRequest: true });
+      if (!url) {
+        await this.replyMenu(
+          parsed.chatId,
+          conversationId,
+          "Посилання на оплату зараз недоступне. Напишіть менеджеру — допоможемо.",
+        );
+        return;
+      }
+      await this.sendPayLink(parsed.chatId, conversationId, url);
+    } catch (err) {
+      if (err instanceof BadRequestException) {
+        const msg = clientSafePayLinkError(err);
+        await this.replyMenu(parsed.chatId, conversationId, msg);
+        return;
+      }
       await this.replyMenu(
         parsed.chatId,
         conversationId,
         "Посилання на оплату зараз недоступне. Напишіть менеджеру — допоможемо.",
       );
-      return;
     }
-    await this.sendPayLink(parsed.chatId, conversationId, url);
   }
 
   private async repeatOrder(
@@ -3430,7 +3453,11 @@ export class TelegramClientBotService {
     }
   }
 
-  private async buildPayUrl(orderId: string, contactId: string): Promise<string | null> {
+  private async buildPayUrl(
+    orderId: string,
+    contactId: string,
+    opts?: { surfaceBadRequest?: boolean },
+  ): Promise<string | null> {
     const secret = process.env.JWT_SECRET;
     if (!secret) return null;
     const store = await this.settings.getStoreConfig().catch(() => null);
@@ -3451,6 +3478,7 @@ export class TelegramClientBotService {
       this.logger.warn(
         `pay url for order ${orderId}: ${err instanceof Error ? err.message : String(err)}`,
       );
+      if (opts?.surfaceBadRequest && err instanceof BadRequestException) throw err;
       return null;
     }
   }

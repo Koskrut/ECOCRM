@@ -4071,6 +4071,7 @@ export const en = {
     gpsStale: "Stale",
     gpsNone: "No GPS",
     gpsDisabled: "Disabled",
+    gpsStationary: "On site since {time}",
     badgeApp: "App",
     badgeGps: "GPS",
     badgeTrackingHealth: "Tracking health",

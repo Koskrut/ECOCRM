@@ -17,7 +17,7 @@ export type FieldTeamDevicePresence = {
   lastSeenAt: string | null;
 };
 
-export type FieldTeamGpsStatus = "ok" | "stale" | "none" | "disabled";
+export type FieldTeamGpsStatus = "ok" | "stale" | "none" | "disabled" | "stationary";
 
 export type FieldTeamGpsWarning = "region_mismatch" | "empty_track" | null;
 
@@ -62,6 +62,11 @@ export type FieldShiftTeamItem = {
   currentVisit: FieldShiftCurrentVisit | null;
   device: FieldTeamDevicePresence | null;
   gpsStatus: FieldTeamGpsStatus;
+  /**
+   * When gpsStatus is "stationary": clientRecordedAt of the last accepted sample
+   * (when the manager started standing still). Computed — no schema column.
+   */
+  stationarySince: string | null;
   /** Dirty abroad/mock samples or nothing left after sanitize. */
   gpsWarning: FieldTeamGpsWarning;
   trackingRestart: FieldTeamTrackingRestart | null;

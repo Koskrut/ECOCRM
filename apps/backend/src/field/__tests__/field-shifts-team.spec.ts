@@ -139,3 +139,95 @@ describe("FieldShiftsService.remindOpenShiftsToClose", () => {
     assert.deepEqual(res, { notified: 0, skipped: 0 });
   });
 });
+
+describe("FieldShiftsService.notifyStaleGpsShifts", () => {
+  const routePlans = {
+    snapGpsPathToRoads: async () => ({ path: [], source: "none" as const, distanceKm: null }),
+  };
+  const eventEmitter = { emitAsync: async () => undefined };
+  const staleSampleAt = new Date(Date.now() - 15 * 60_000);
+
+  it("skips FIELD_GPS_STALE push when status is stationary (fresh native life signal)", async () => {
+    const notified: unknown[] = [];
+    const prisma = {
+      fieldShift: {
+        findMany: async () => [
+          {
+            id: "s1",
+            ownerId: "u1",
+            samples: [{ clientRecordedAt: staleSampleAt }],
+          },
+        ],
+      },
+      userActivitySession: {
+        findMany: async () => [
+          {
+            userId: "u1",
+            lastSeenAt: new Date(),
+            nativeLastSeenAt: new Date(),
+            trackingHealthState: null,
+          },
+        ],
+      },
+      userNotification: {
+        findFirst: async () => null,
+      },
+    };
+    const notifications = {
+      notifyFieldGpsStale: async (params: unknown) => {
+        notified.push(params);
+      },
+    };
+    const svc = new FieldShiftsService(
+      prisma as never,
+      routePlans as never,
+      eventEmitter as never,
+      notifications as never,
+    );
+    const res = await svc.notifyStaleGpsShifts();
+    assert.deepEqual(res, { notified: 0, skipped: 1 });
+    assert.equal(notified.length, 0);
+  });
+
+  it("sends FIELD_GPS_STALE when sample is stale and there is no life signal", async () => {
+    const notified: Array<{ shiftId: string }> = [];
+    const prisma = {
+      fieldShift: {
+        findMany: async () => [
+          {
+            id: "s1",
+            ownerId: "u1",
+            samples: [{ clientRecordedAt: staleSampleAt }],
+          },
+        ],
+      },
+      userActivitySession: {
+        findMany: async () => [
+          {
+            userId: "u1",
+            lastSeenAt: new Date(Date.now() - 20 * 60_000),
+            nativeLastSeenAt: new Date(Date.now() - 20 * 60_000),
+            trackingHealthState: null,
+          },
+        ],
+      },
+      userNotification: {
+        findFirst: async () => null,
+      },
+    };
+    const notifications = {
+      notifyFieldGpsStale: async (params: { shiftId: string }) => {
+        notified.push(params);
+      },
+    };
+    const svc = new FieldShiftsService(
+      prisma as never,
+      routePlans as never,
+      eventEmitter as never,
+      notifications as never,
+    );
+    const res = await svc.notifyStaleGpsShifts();
+    assert.deepEqual(res, { notified: 1, skipped: 0 });
+    assert.equal(notified[0]?.shiftId, "s1");
+  });
+});

@@ -4,7 +4,6 @@ import {
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
-import { OrderSource } from "@prisma/client";
 import { verifyJwt } from "../../auth/jwt";
 import { effectivePaymentRequestStatus } from "../../payment-requests/payment-request-public.mapper";
 import { PaymentRequestsService } from "../../payment-requests/payment-requests.service";
@@ -43,7 +42,10 @@ export class StoreCheckoutPaymentLinkService {
     return this.createPaymentLinkForContact(payload.orderId.trim(), payload.contactId.trim());
   }
 
-  /** Cabinet: authenticated contact pays an unpaid STORE order. */
+  /**
+   * Contact (cabinet / Telegram bot JWT) pays an unpaid order they own.
+   * STORE and CRM (any orderSource) — ownership via clientId or contactId.
+   */
   async createPaymentLinkForContact(
     orderId: string,
     contactId: string,
@@ -53,7 +55,6 @@ export class StoreCheckoutPaymentLinkService {
       select: {
         id: true,
         orderNumber: true,
-        orderSource: true,
         clientId: true,
         contactId: true,
         debtAmount: true,
@@ -63,10 +64,6 @@ export class StoreCheckoutPaymentLinkService {
     });
 
     if (!order) throw new BadRequestException("Замовлення не знайдено");
-
-    if (order.orderSource !== OrderSource.STORE) {
-      throw new ForbiddenException();
-    }
 
     if (order.clientId !== contactId && order.contactId !== contactId) {
       throw new ForbiddenException();

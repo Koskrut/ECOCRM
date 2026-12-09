@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   GPS_NONE_THRESHOLD_MS,
   GPS_STALE_THRESHOLD_MS,
+  GPS_STATIONARY_MAX_MS,
   PRESENCE_ONLINE_THRESHOLD_MS,
 } from "../../presence/presence.constants";
 import { deriveDevicePresence, deriveGpsStatus, deriveTrackingTelemetry } from "../field-team-status";
@@ -25,14 +26,71 @@ describe("deriveGpsStatus", () => {
     assert.equal(deriveGpsStatus(true, recent, now), "ok");
   });
 
-  it("returns stale for old sample", () => {
+  it("returns stale for old sample without life signal", () => {
     const old = new Date(now - GPS_STALE_THRESHOLD_MS - 1).toISOString();
     assert.equal(deriveGpsStatus(true, old, now), "stale");
   });
 
-  it("returns none when sample is older than 30 min", () => {
+  it("returns none when sample is older than 30 min without life signal", () => {
     const dead = new Date(now - GPS_NONE_THRESHOLD_MS - 1).toISOString();
     assert.equal(deriveGpsStatus(true, dead, now), "none");
+  });
+
+  it("returns stationary when sample is old but native life signal is fresh", () => {
+    const old = new Date(now - GPS_STALE_THRESHOLD_MS - 1).toISOString();
+    const native = new Date(now - 60_000).toISOString();
+    assert.equal(
+      deriveGpsStatus(true, old, now, { nativeLastSeenAt: native }),
+      "stationary",
+    );
+  });
+
+  it("returns stationary past 30 min when life signal is fresh", () => {
+    const old = new Date(now - GPS_NONE_THRESHOLD_MS - 1).toISOString();
+    const native = new Date(now - 30_000).toISOString();
+    assert.equal(
+      deriveGpsStatus(true, old, now, { nativeLastSeenAt: native }),
+      "stationary",
+    );
+  });
+
+  it("returns stationary using session lastSeenAt as life signal", () => {
+    const old = new Date(now - 20 * 60_000).toISOString();
+    const seen = new Date(now - 60_000).toISOString();
+    assert.equal(
+      deriveGpsStatus(true, old, now, { lastSeenAt: seen }),
+      "stationary",
+    );
+  });
+
+  it("returns stale when stationary longer than 4h even with life signal", () => {
+    const old = new Date(now - GPS_STATIONARY_MAX_MS - 1).toISOString();
+    const native = new Date(now - 30_000).toISOString();
+    assert.equal(
+      deriveGpsStatus(true, old, now, { nativeLastSeenAt: native }),
+      "stale",
+    );
+  });
+
+  it("returns none/stale when life signal is gone (>6 min)", () => {
+    const old = new Date(now - GPS_NONE_THRESHOLD_MS - 1).toISOString();
+    const native = new Date(now - PRESENCE_ONLINE_THRESHOLD_MS * 2 - 1).toISOString();
+    assert.equal(
+      deriveGpsStatus(true, old, now, { nativeLastSeenAt: native }),
+      "none",
+    );
+  });
+
+  it("does not use stationary when health is SERVICE_DEAD", () => {
+    const old = new Date(now - 20 * 60_000).toISOString();
+    const native = new Date(now - 30_000).toISOString();
+    assert.equal(
+      deriveGpsStatus(true, old, now, {
+        nativeLastSeenAt: native,
+        trackingHealthState: "SERVICE_DEAD",
+      }),
+      "stale",
+    );
   });
 });
 

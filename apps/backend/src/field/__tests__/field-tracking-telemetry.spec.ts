@@ -4,6 +4,8 @@ import { FieldTrackingHealthState } from "@prisma/client";
 
 import {
   GPS_NONE_THRESHOLD_MS,
+  GPS_STALE_THRESHOLD_MS,
+  GPS_STATIONARY_MAX_MS,
   PRESENCE_ONLINE_THRESHOLD_MS,
 } from "../../presence/presence.constants";
 import {
@@ -77,6 +79,38 @@ describe("deriveTrackingHealthState", () => {
       now,
     );
     assert.equal(state, "RECOVERY_IN_PROGRESS");
+  });
+
+  it("returns TRACKING_HEALTHY when sample is stale but native life signal is fresh (stationary)", () => {
+    const state = deriveTrackingHealthState(
+      {
+        appLastSeenAt: new Date(now - 60_000).toISOString(),
+        nativeLastSeenAt: new Date(now - 60_000).toISOString(),
+        lastGpsCapturedAt: new Date(now - GPS_STALE_THRESHOLD_MS - 1).toISOString(),
+        lastServerAcceptAt: new Date(now - GPS_STALE_THRESHOLD_MS - 1).toISOString(),
+        trackingHealthState: null,
+        lastSampleAt: new Date(now - GPS_STALE_THRESHOLD_MS - 1).toISOString(),
+        trackingEnabled: true,
+      },
+      now,
+    );
+    assert.equal(state, "TRACKING_HEALTHY");
+  });
+
+  it("returns LOCATION_STALE when stationary longer than 4h", () => {
+    const state = deriveTrackingHealthState(
+      {
+        appLastSeenAt: new Date(now - 60_000).toISOString(),
+        nativeLastSeenAt: new Date(now - 60_000).toISOString(),
+        lastGpsCapturedAt: new Date(now - GPS_STATIONARY_MAX_MS - 1).toISOString(),
+        lastServerAcceptAt: new Date(now - GPS_STATIONARY_MAX_MS - 1).toISOString(),
+        trackingHealthState: null,
+        lastSampleAt: new Date(now - GPS_STATIONARY_MAX_MS - 1).toISOString(),
+        trackingEnabled: true,
+      },
+      now,
+    );
+    assert.equal(state, "LOCATION_STALE");
   });
 });
 

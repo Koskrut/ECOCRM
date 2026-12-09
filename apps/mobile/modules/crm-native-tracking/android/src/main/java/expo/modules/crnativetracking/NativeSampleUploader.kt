@@ -28,6 +28,64 @@ class NativeSampleUploader(private val context: Context) {
   private val db = TrackingDatabase.get(context)
   private val state = TrackingStateStore(context)
 
+  /**
+   * Heartbeat-only POST /field/shifts/:id/tracking-telemetry — no samples required.
+   * Keeps nativeLastSeenAt fresh while standing still (Doze may stop Fused fixes).
+   */
+  suspend fun postTelemetryHeartbeat(shiftId: String, stationaryNoFix: Boolean = false): Boolean {
+    val snap = state.snapshot()
+    val apiBase = snap["apiBaseUrl"]
+    val token = snap["authToken"]
+    if (apiBase.isNullOrBlank() || token.isNullOrBlank() || shiftId.isBlank()) {
+      Log.w(TAG, "postTelemetryHeartbeat skipped: missing auth/api/shift")
+      return false
+    }
+    val nowIso = TrackingHealthEvaluator.nowIso()
+    val healthState =
+      TrackingHealthEvaluator(context).evaluate()["trackingHealthState"] as? String
+        ?: "TRACKING_HEALTHY"
+    val deviceId = state.getDeviceId()
+    val body =
+      JSONObject().apply {
+        put("nativeLastSeenAt", nowIso)
+        val lastGps = snap["lastGpsCapturedAt"]
+        if (!lastGps.isNullOrBlank()) put("lastGpsCapturedAt", lastGps)
+        put("trackingHealthState", healthState)
+        put("deviceId", deviceId)
+        if (stationaryNoFix) put("stationaryNoFix", true)
+      }
+    return try {
+      val conn =
+        (URL("$apiBase/field/shifts/$shiftId/tracking-telemetry").openConnection() as HttpURLConnection).apply {
+          requestMethod = "POST"
+          setRequestProperty("Content-Type", "application/json")
+          setRequestProperty("Authorization", "Bearer $token")
+          doOutput = true
+          connectTimeout = 15_000
+          readTimeout = 15_000
+        }
+      conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+      val code = conn.responseCode
+      if (code in 200..299) {
+        state.setNativeLastSeen(nowIso)
+        Log.i(
+          TAG,
+          "telemetry heartbeat ok shift=$shiftId stationaryNoFix=$stationaryNoFix",
+        )
+        true
+      } else {
+        if (code == 401 || code == 403) {
+          state.setAuthRequired(true)
+        }
+        Log.w(TAG, "telemetry heartbeat HTTP $code shift=$shiftId")
+        false
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "telemetry heartbeat failed shift=$shiftId: ${e.message}")
+      false
+    }
+  }
+
   suspend fun flushPending(reason: String = "watchdog"): Int {
     return flushMutex.withLock {
       val nowIso = TrackingHealthEvaluator.nowIso()

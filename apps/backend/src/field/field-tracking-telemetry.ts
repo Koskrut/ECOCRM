@@ -1,7 +1,7 @@
 import type { FieldTrackingHealthState } from "@prisma/client";
 import {
-  GPS_NONE_THRESHOLD_MS,
   GPS_STALE_THRESHOLD_MS,
+  GPS_STATIONARY_MAX_MS,
   PRESENCE_ONLINE_THRESHOLD_MS,
 } from "../presence/presence.constants";
 
@@ -87,11 +87,17 @@ export function deriveTrackingHealthState(
   }
 
   const b3Age = nowMs - b3Ms;
-  if (b3Age > GPS_NONE_THRESHOLD_MS) {
-    return HEALTH.LOCATION_STALE;
-  }
   if (b3Age > GPS_STALE_THRESHOLD_MS) {
-    return HEALTH.LOCATION_STALE;
+    // Standing still: native FGS life-signal fresh → not LOCATION_STALE.
+    // Cap at 4h — beyond that treat as suspicious stale.
+    // Do NOT use appLastSeenAt here — JS heartbeat alone must not mask dead GPS.
+    const lifeFresh =
+      nativeMs != null && nowMs - nativeMs <= PRESENCE_ONLINE_THRESHOLD_MS * 2;
+    if (lifeFresh && b3Age <= GPS_STATIONARY_MAX_MS) {
+      // Fall through — client LOCATION_STALE while standing still is overridden below.
+    } else {
+      return HEALTH.LOCATION_STALE;
+    }
   }
 
   if (
@@ -105,7 +111,19 @@ export function deriveTrackingHealthState(
   if (input.trackingHealthState === HEALTH.NETWORK_DEGRADED) {
     return HEALTH.NETWORK_DEGRADED;
   }
+  // While stationary with a live native tracker, ignore client LOCATION_STALE.
   if (input.trackingHealthState === HEALTH.LOCATION_STALE) {
+    const lifeFresh =
+      nativeMs != null && nowMs - nativeMs <= PRESENCE_ONLINE_THRESHOLD_MS * 2;
+    const sampleAge = b3Ms != null ? nowMs - b3Ms : null;
+    if (
+      lifeFresh &&
+      sampleAge != null &&
+      sampleAge > GPS_STALE_THRESHOLD_MS &&
+      sampleAge <= GPS_STATIONARY_MAX_MS
+    ) {
+      return HEALTH.TRACKING_HEALTHY;
+    }
     return HEALTH.LOCATION_STALE;
   }
 

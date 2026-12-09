@@ -38,7 +38,7 @@ export type FieldTeamDevicePresence = {
   lastSeenAt: string | null;
 };
 
-export type FieldTeamGpsStatus = "ok" | "stale" | "none" | "disabled";
+export type FieldTeamGpsStatus = "ok" | "stale" | "none" | "disabled" | "stationary";
 
 export type FieldTeamGpsWarning = "region_mismatch" | "empty_track" | null;
 
@@ -72,6 +72,8 @@ export type FieldShiftTeamItem = {
   currentVisit: FieldShiftCurrentVisit | null;
   device: FieldTeamDevicePresence | null;
   gpsStatus: FieldTeamGpsStatus;
+  /** When gpsStatus is "stationary": ISO time of last accepted sample. */
+  stationarySince?: string | null;
   gpsWarning?: FieldTeamGpsWarning;
   trackingRestart: FieldTeamTrackingRestart | null;
   trackingTelemetry?: FieldTeamTrackingTelemetry | null;

@@ -69,6 +69,8 @@ import type { FieldShiftTeamItem, FieldTeamTrackingRestartReason } from "./field
 
 const MAX_SAMPLES_BATCH = 250;
 const MAX_SAMPLES_READ = 500;
+/** Heartbeat-only POST /tracking-telemetry — at most once per 30s per session. */
+const TRACKING_TELEMETRY_MIN_INTERVAL_MS = 30_000;
 
 /** First teleport reject in batch — structured warn for field triage. */
 export function formatAppendSamplesTeleportWarn(params: {
@@ -412,6 +414,24 @@ export class FieldShiftsService {
       return { notified: 0, skipped: 0 };
     }
 
+    const ownerIds = [...new Set(active.map((s) => s.ownerId))];
+    const presenceRows = await this.prisma.userActivitySession.findMany({
+      where: { userId: { in: ownerIds }, platform: ClientPlatform.MOBILE },
+      orderBy: { lastSeenAt: "desc" },
+      select: {
+        userId: true,
+        lastSeenAt: true,
+        nativeLastSeenAt: true,
+        trackingHealthState: true,
+      },
+    });
+    const presenceByOwner = new Map<string, (typeof presenceRows)[number]>();
+    for (const row of presenceRows) {
+      if (!presenceByOwner.has(row.userId)) {
+        presenceByOwner.set(row.userId, row);
+      }
+    }
+
     let notified = 0;
     let skipped = 0;
     const dedupeSince = new Date(nowMs - GPS_STALE_THRESHOLD_MS);
@@ -419,6 +439,18 @@ export class FieldShiftsService {
     for (const shift of active) {
       const lastSample = shift.samples[0];
       if (!lastSample || lastSample.clientRecordedAt > staleBefore) {
+        skipped += 1;
+        continue;
+      }
+
+      const presence = presenceByOwner.get(shift.ownerId);
+      const gpsStatus = deriveGpsStatus(true, lastSample.clientRecordedAt, nowMs, {
+        nativeLastSeenAt: presence?.nativeLastSeenAt ?? null,
+        lastSeenAt: presence?.lastSeenAt ?? null,
+        trackingHealthState: presence?.trackingHealthState ?? null,
+      });
+      // Standing still with a live tracker — do not spam FIELD_GPS_STALE.
+      if (gpsStatus === "stationary") {
         skipped += 1;
         continue;
       }
@@ -999,7 +1031,7 @@ export class FieldShiftsService {
     return { created, duplicate, rejected, rejectReasons, ghostDuplicate, shiftClosed };
   }
 
-  /** Heartbeat-only telemetry update (no GPS samples). */
+  /** Heartbeat-only telemetry update (no GPS samples). appVersion not required. */
   async updateTrackingTelemetry(
     actor: AuthUser | undefined,
     shiftId: string,
@@ -1030,6 +1062,8 @@ export class FieldShiftsService {
       trackingHealthState: parseTrackingHealthState(body.trackingHealthState),
       appLastSeenAt: body.appLastSeenAt,
       deviceId: body.deviceId,
+      rateLimitMs: TRACKING_TELEMETRY_MIN_INTERVAL_MS,
+      bumpLastSeenAt: true,
     });
 
     return { ok: true };
@@ -1049,6 +1083,10 @@ export class FieldShiftsService {
       appVersionCode?: string;
       manufacturer?: string;
       trackingSource?: string;
+      /** Heartbeat-only endpoint: skip if nativeLastSeenAt was written within this window. */
+      rateLimitMs?: number;
+      /** Also refresh session lastSeenAt (life signal for stationary / old builds). */
+      bumpLastSeenAt?: boolean;
     },
   ) {
     const session = await this.prisma.userActivitySession.findFirst({
@@ -1057,13 +1095,25 @@ export class FieldShiftsService {
     });
     if (!session) return;
 
+    if (patch.rateLimitMs != null && patch.rateLimitMs > 0 && session.nativeLastSeenAt) {
+      const elapsed = Date.now() - session.nativeLastSeenAt.getTime();
+      if (elapsed >= 0 && elapsed < patch.rateLimitMs) {
+        return;
+      }
+    }
+
     const data: Prisma.UserActivitySessionUpdateInput = {};
     if (patch.lastServerAcceptAt) {
       data.lastServerAcceptAt = patch.lastServerAcceptAt;
     }
     if (patch.nativeLastSeenAt) {
       const at = new Date(patch.nativeLastSeenAt);
-      if (!Number.isNaN(at.getTime())) data.nativeLastSeenAt = at;
+      if (!Number.isNaN(at.getTime())) {
+        data.nativeLastSeenAt = at;
+        if (patch.bumpLastSeenAt) {
+          data.lastSeenAt = at;
+        }
+      }
     }
     if (patch.lastGpsCapturedAt) {
       const at = new Date(patch.lastGpsCapturedAt);
@@ -1344,11 +1394,32 @@ export class FieldShiftsService {
             }
           : null,
         device: deriveDevicePresence(presence, nowMs),
-        gpsStatus: deriveGpsStatus(
-          shift.trackingEnabled,
-          last?.clientRecordedAt ?? null,
-          nowMs,
-        ),
+        ...(() => {
+          const trackingTelemetry = deriveTrackingTelemetry(presence ?? null, {
+            trackingEnabled: shift.trackingEnabled,
+            lastSampleAt: last?.clientRecordedAt ?? null,
+            nowMs,
+          });
+          const gpsStatus = deriveGpsStatus(
+            shift.trackingEnabled,
+            last?.clientRecordedAt ?? null,
+            nowMs,
+            {
+              nativeLastSeenAt: presence?.nativeLastSeenAt ?? null,
+              lastSeenAt: presence?.lastSeenAt ?? null,
+              trackingHealthState:
+                presence?.trackingHealthState ?? trackingTelemetry?.derivedHealthState ?? null,
+            },
+          );
+          return {
+            trackingTelemetry,
+            gpsStatus,
+            stationarySince:
+              gpsStatus === "stationary" && last
+                ? last.clientRecordedAt.toISOString()
+                : null,
+          };
+        })(),
         gpsWarning,
         trackingRestart:
           restartCount > 0
@@ -1358,11 +1429,6 @@ export class FieldShiftsService {
                 lastRestartReason: this.toApiRestartReason(lastRestart?.reason ?? null),
               }
             : null,
-        trackingTelemetry: deriveTrackingTelemetry(presence ?? null, {
-          trackingEnabled: shift.trackingEnabled,
-          lastSampleAt: last?.clientRecordedAt ?? null,
-          nowMs,
-        }),
         appVersion: presence?.appVersion ?? null,
         trackingSource: presence?.trackingSource ?? null,
         manufacturer: presence?.manufacturer ?? null,

@@ -29,7 +29,7 @@ function appStatusLabel(
   gpsStatus: FieldTeamGpsStatus,
 ): string {
   if (!device?.appState) {
-    if (gpsStatus === "ok") return t.appNoHeartbeat;
+    if (gpsStatus === "ok" || gpsStatus === "stationary") return t.appNoHeartbeat;
     return t.appOffline;
   }
   if (device.appState === "ACTIVE") return t.appOpen;
@@ -42,7 +42,7 @@ function appStatusClass(
   gpsStatus: FieldTeamGpsStatus,
 ): string {
   if (!device?.appState) {
-    if (gpsStatus === "ok") return "bg-sky-100 text-sky-800";
+    if (gpsStatus === "ok" || gpsStatus === "stationary") return "bg-sky-100 text-sky-800";
     return "bg-zinc-100 text-zinc-600";
   }
   if (device.appState === "ACTIVE") return "bg-emerald-100 text-emerald-800";
@@ -50,14 +50,23 @@ function appStatusClass(
   return "bg-amber-100 text-amber-800";
 }
 
-function gpsStatusLabel(status: FieldTeamGpsStatus): string {
-  switch (status) {
+function formatStationarySince(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function gpsStatusLabel(item: FieldShiftTeamItem): string {
+  switch (item.gpsStatus) {
     case "ok":
       return t.gpsOk;
     case "stale":
       return t.gpsStale;
     case "disabled":
       return t.gpsDisabled;
+    case "stationary":
+      return t.gpsStationary.replace("{time}", formatStationarySince(item.stationarySince));
     default:
       return t.gpsNone;
   }
@@ -122,6 +131,8 @@ function gpsStatusClass(status: FieldTeamGpsStatus): string {
   switch (status) {
     case "ok":
       return "bg-emerald-100 text-emerald-800";
+    case "stationary":
+      return "bg-sky-100 text-sky-800";
     case "stale":
       return "bg-amber-100 text-amber-800";
     case "disabled":
@@ -135,7 +146,7 @@ export function teamMarkerTitle(item: FieldShiftTeamItem): string {
   return t.markerTitle
     .replace("{name}", item.owner.fullName)
     .replace("{app}", appStatusLabel(item.device, item.gpsStatus))
-    .replace("{gps}", gpsStatusLabel(item.gpsStatus));
+    .replace("{gps}", gpsStatusLabel(item));
 }
 
 function trackingSourceLabel(source: string | null | undefined): { label: string; legacy: boolean } {
@@ -172,10 +183,12 @@ function gpsStatusSortRank(status: FieldTeamGpsStatus): number {
       return 0;
     case "stale":
       return 1;
-    case "ok":
+    case "stationary":
       return 2;
-    default:
+    case "ok":
       return 3;
+    default:
+      return 4;
   }
 }
 
@@ -266,7 +279,7 @@ export function TeamFieldList({ items, selectedOwnerId, onSelect }: TeamFieldLis
                     <span
                       className={`rounded-full px-2 py-0.5 text-xs font-medium ${gpsStatusClass(item.gpsStatus)}`}
                       title={t.badgeGps}>
-                      {gpsStatusLabel(item.gpsStatus)}
+                      {gpsStatusLabel(item)}
                     </span>
                   </div>
                 </div>

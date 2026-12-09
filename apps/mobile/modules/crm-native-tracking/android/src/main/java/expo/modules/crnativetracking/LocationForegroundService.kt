@@ -19,10 +19,12 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,8 +33,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -55,6 +59,12 @@ class LocationForegroundService : Service() {
     private const val KEEPALIVE_MS = 3 * 60_000L
     private const val FLUSH_COUNT = 5
     private const val FLUSH_DELAY_MS = 60_000L
+    /** Life-signal + optional force-fix while Fused is silent (Doze / stationary). */
+    private const val TICKER_MS = 60_000L
+    private const val FORCE_FIX_AFTER_MS = KEEPALIVE_MS
+    private const val GET_CURRENT_TIMEOUT_MS = 20_000L
+    /** Heartbeat telemetry without samples (~2.5 min). */
+    private const val TELEMETRY_INTERVAL_MS = 150_000L
 
     @Volatile
     var isForegroundRunning: Boolean = false
@@ -76,6 +86,8 @@ class LocationForegroundService : Service() {
   private var lastAcceptedLng = Double.NaN
   private var lastAcceptedAtMs = 0L
   private var flushJob: Job? = null
+  private var tickerJob: Job? = null
+  private var lastTelemetryAtMs = 0L
 
   private val locationCallback = object : LocationCallback() {
     override fun onLocationResult(result: LocationResult) {
@@ -123,6 +135,7 @@ class LocationForegroundService : Service() {
     promoteToForeground()
     isForegroundRunning = true
     startLocationUpdates()
+    startHeartbeatTicker()
     scope.launch {
       database.sampleDao().restoreInFlight()
       database.sampleDao().deleteUploadedOlderThan(TrackingHealthEvaluator.pastIso(7L * 24 * 60 * 60 * 1000))
@@ -143,6 +156,7 @@ class LocationForegroundService : Service() {
     locationUpdatesStarted = false
     isForegroundRunning = false
     flushJob?.cancel()
+    tickerJob?.cancel()
     try {
       fusedClient.removeLocationUpdates(locationCallback)
     } catch (_: Exception) {
@@ -151,6 +165,104 @@ class LocationForegroundService : Service() {
     stateStore.recordRecoveryEventBlocking("SERVICE_DEAD")
     scope.cancel()
     super.onDestroy()
+  }
+
+  /**
+   * Periodic ticker inside the location FGS (no persistent WakeLock).
+   * 1) Always refresh nativeLastSeenAt (life signal).
+   * 2) If no accepted fix for 3 min — force getCurrentLocation (HIGH → BALANCED).
+   * 3) Every ~2.5 min post tracking-telemetry even without new samples.
+   */
+  private fun startHeartbeatTicker() {
+    tickerJob?.cancel()
+    tickerJob = scope.launch {
+      while (true) {
+        delay(TICKER_MS)
+        try {
+          runHeartbeatTick()
+        } catch (e: Exception) {
+          Log.w(TAG, "heartbeat tick failed: ${e.message}")
+        }
+      }
+    }
+  }
+
+  private suspend fun runHeartbeatTick() {
+    val shiftId = activeShiftId ?: return
+    if (shouldStopForDayBoundary()) {
+      Log.i(TAG, "day boundary — stopping FGS (ticker)")
+      stopSelf()
+      return
+    }
+
+    val nowIso = TrackingHealthEvaluator.nowIso()
+    stateStore.setNativeLastSeenBlocking(nowIso)
+
+    val nowMs = System.currentTimeMillis()
+    val fixAgeMs = lastFixAgeMs(nowMs)
+
+    if (fixAgeMs > FORCE_FIX_AFTER_MS) {
+      val loc =
+        requestCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY)
+          ?: requestCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
+      if (loc != null) {
+        captureMutex.withLock {
+          captureSample(shiftId, loc)
+        }
+      } else if (lastAcceptedAtMs > 0L || !stateStore.snapshot()["lastGpsCapturedAt"].isNullOrBlank()) {
+        Log.i(TAG, "heartbeat force-fix failed — will report stationaryNoFix on telemetry")
+      }
+    }
+
+    // Even without new track points: keep server life-signal fresh (~2.5 min).
+    if (nowMs - lastTelemetryAtMs >= TELEMETRY_INTERVAL_MS) {
+      val stationaryNoFix =
+        lastFixAgeMs(System.currentTimeMillis()) > FORCE_FIX_AFTER_MS &&
+          (lastAcceptedAtMs > 0L || !stateStore.snapshot()["lastGpsCapturedAt"].isNullOrBlank())
+      val ok =
+        NativeSampleUploader(this@LocationForegroundService)
+          .postTelemetryHeartbeat(shiftId, stationaryNoFix = stationaryNoFix)
+      if (ok) {
+        lastTelemetryAtMs = System.currentTimeMillis()
+      }
+    }
+  }
+
+  private fun lastFixAgeMs(nowMs: Long): Long {
+    if (lastAcceptedAtMs > 0L) return nowMs - lastAcceptedAtMs
+    val iso = stateStore.snapshot()["lastGpsCapturedAt"] ?: return Long.MAX_VALUE
+    return try {
+      nowMs - Instant.parse(iso).toEpochMilli()
+    } catch (_: Exception) {
+      Long.MAX_VALUE
+    }
+  }
+
+  private suspend fun requestCurrentLocation(priority: Int): Location? {
+    val cts = CancellationTokenSource()
+    return try {
+      withTimeoutOrNull(GET_CURRENT_TIMEOUT_MS) {
+        suspendCancellableCoroutine { cont ->
+          cont.invokeOnCancellation { cts.cancel() }
+          try {
+            fusedClient
+              .getCurrentLocation(priority, cts.token)
+              .addOnCompleteListener { task ->
+                if (!cont.isActive) return@addOnCompleteListener
+                cont.resume(if (task.isSuccessful) task.result else null)
+              }
+          } catch (e: SecurityException) {
+            Log.e(TAG, "getCurrentLocation missing permission priority=$priority", e)
+            if (cont.isActive) cont.resume(null)
+          } catch (e: Exception) {
+            Log.w(TAG, "getCurrentLocation priority=$priority: ${e.message}")
+            if (cont.isActive) cont.resume(null)
+          }
+        }
+      }
+    } finally {
+      cts.cancel()
+    }
   }
 
   private fun promoteToForeground() {
