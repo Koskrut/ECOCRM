@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import type { AuthUser } from "../auth/auth.types";
+import { routeWaypointsCacheKey } from "../routing/osrm-response.util";
 import { OsrmRoutingService } from "../routing/osrm-routing.service";
 import { RouteResultCache } from "../routing/route-result-cache";
 import {
@@ -73,6 +74,8 @@ type RoutedMultiLegResult = {
   durationMin: number | null;
   path: LatLng[];
   source: "osrm" | "fallback";
+  snappedVisitCount?: number;
+  unsnappedVisitCount?: number;
 };
 
 @Injectable()
@@ -140,20 +143,32 @@ export class RoutePlansService {
   }
 
   private routeLegCacheKey(origin: LatLng, destination: LatLng, intermediates: LatLng[]): string {
-    const fmt = (p: LatLng) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
-    return [fmt(origin), ...intermediates.map(fmt), fmt(destination)].join("|");
+    // Snapped coords + tag so courtyard pins do not reuse a stale street polyline.
+    return routeWaypointsCacheKey(origin, intermediates, destination, { snapTag: "nearest_v1" });
   }
 
-  /** Road-following route via one or more OSRM legs. */
+  /** Road-following route via one or more OSRM legs (waypoints snapped via /nearest). */
   private async computeRouteMultiLeg(opts: {
     origin: LatLng;
     destination: LatLng;
     intermediates: LatLng[];
   }): Promise<RoutedMultiLegResult | null> {
-    const { origin, destination, intermediates } = opts;
+    const chain = [opts.origin, ...opts.intermediates, opts.destination];
+    const snapped = await this.osrm.snapPointsToRoad(chain);
+    const origin = snapped.points[0] ?? opts.origin;
+    const destination = snapped.points[snapped.points.length - 1] ?? opts.destination;
+    const intermediates =
+      snapped.points.length >= 2 ? snapped.points.slice(1, -1) : opts.intermediates;
+
     const cacheKey = this.routeLegCacheKey(origin, destination, intermediates);
     const cached = this.routeCache.get(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      return {
+        ...cached,
+        snappedVisitCount: snapped.snappedCount,
+        unsnappedVisitCount: snapped.unsnappedCount,
+      };
+    }
 
     const legs = splitRouteLegs(origin, intermediates, destination);
     if (legs.length === 0) return null;
@@ -169,17 +184,20 @@ export class RoutePlansService {
       });
       if (!routed || routed.source !== "osrm" || routed.path.length < 2) {
         const km = this.haversineKm(
-          origin.lat,
-          origin.lng,
-          intermediates,
-          destination.lat,
-          destination.lng,
+          opts.origin.lat,
+          opts.origin.lng,
+          opts.intermediates,
+          opts.destination.lat,
+          opts.destination.lng,
         );
         const fallback: RoutedMultiLegResult = {
           distanceKm: Math.round(km * 10) / 10,
           durationMin: null,
-          path: pathFromWaypoints(origin, intermediates, destination),
+          // Fallback path uses original pins (same as markers), not snapped.
+          path: pathFromWaypoints(opts.origin, opts.intermediates, opts.destination),
           source: "fallback",
+          snappedVisitCount: snapped.snappedCount,
+          unsnappedVisitCount: snapped.unsnappedCount,
         };
         this.routeCache.set(cacheKey, fallback);
         return fallback;
@@ -194,6 +212,8 @@ export class RoutePlansService {
       durationMin: summed.durationMin,
       path: concatPaths(decodedPaths),
       source: "osrm",
+      snappedVisitCount: snapped.snappedCount,
+      unsnappedVisitCount: snapped.unsnappedCount,
     };
     this.routeCache.set(cacheKey, result);
     return result;
@@ -1366,12 +1386,15 @@ export class RoutePlansService {
             durationMin: routed.durationMin,
             path: routed.path,
             encodedPolyline: null,
+            // Waypoints keep original visit/errand pins; path is road-snapped.
             waypoints,
             quality: {
               sampleCount: waypoints.length,
               coverageRatio: null,
               degraded: false,
               degradedReason: null,
+              snappedVisitCount: routed.snappedVisitCount,
+              unsnappedVisitCount: routed.unsnappedVisitCount,
             },
           };
         }

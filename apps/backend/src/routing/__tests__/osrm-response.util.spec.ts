@@ -4,7 +4,9 @@ import {
   buildOsrmCoordinatePath,
   buildOsrmTraceCoordinatePath,
   parseOsrmMatchResponse,
+  parseOsrmNearestResponse,
   parseOsrmRouteResponse,
+  routeWaypointsCacheKey,
 } from "../osrm-response.util";
 
 describe("buildOsrmCoordinatePath", () => {
@@ -148,5 +150,44 @@ describe("parseOsrmMatchResponse", () => {
 
   it("returns null when matchings empty", () => {
     assert.equal(parseOsrmMatchResponse({ code: "Ok", matchings: [] }), null);
+  });
+});
+
+describe("parseOsrmNearestResponse", () => {
+  it("parses Ok waypoint location as lat/lng", () => {
+    const p = parseOsrmNearestResponse({
+      code: "Ok",
+      waypoints: [{ location: [30.5234, 50.4501], distance: 12.5, name: "Street" }],
+    });
+    assert.deepEqual(p, { lat: 50.4501, lng: 30.5234 });
+  });
+
+  it("returns null for non-Ok or missing location", () => {
+    assert.equal(parseOsrmNearestResponse({ code: "NoSegment" }), null);
+    assert.equal(parseOsrmNearestResponse({ code: "Ok", waypoints: [{}] }), null);
+  });
+});
+
+describe("routeWaypointsCacheKey", () => {
+  it("differs for raw courtyard pin vs snapped street coords", () => {
+    const origin = { lat: 50.45, lng: 30.52 };
+    const dest = { lat: 50.46, lng: 30.53 };
+    const raw = routeWaypointsCacheKey(origin, [], dest, { snapTag: "nearest_v1" });
+    const snapped = routeWaypointsCacheKey(
+      { lat: 50.4502, lng: 30.5201 },
+      [],
+      dest,
+      { snapTag: "nearest_v1" },
+    );
+    assert.notEqual(raw, snapped);
+  });
+
+  it("includes snap tag so pre/post nearest caches do not collide", () => {
+    const o = { lat: 50.45, lng: 30.52 };
+    const d = { lat: 50.46, lng: 30.53 };
+    assert.notEqual(
+      routeWaypointsCacheKey(o, [], d),
+      routeWaypointsCacheKey(o, [], d, { snapTag: "nearest_v1" }),
+    );
   });
 });

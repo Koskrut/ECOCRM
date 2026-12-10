@@ -4,8 +4,10 @@ import {
   buildOsrmCoordinatePath,
   buildOsrmTraceCoordinatePath,
   parseOsrmMatchResponse,
+  parseOsrmNearestResponse,
   parseOsrmRouteResponse,
   type OsrmMatchResponse,
+  type OsrmNearestResponse,
   type OsrmRouteResponse,
 } from "./osrm-response.util";
 
@@ -16,7 +18,14 @@ export type OsrmRoutedLegResult = {
   source: "osrm" | "fallback";
 };
 
+export type OsrmSnapPointsResult = {
+  points: LatLng[];
+  snappedCount: number;
+  unsnappedCount: number;
+};
+
 const DEFAULT_TIMEOUT_MS = 15_000;
+const NEAREST_TIMEOUT_MS = 5_000;
 
 @Injectable()
 export class OsrmRoutingService {
@@ -52,6 +61,54 @@ export class OsrmRoutingService {
     }
   }
 
+  /**
+   * Snap a coordinate to the nearest routable edge (`/nearest`).
+   * Used for visit/errand/anchor waypoints before `/route` — not for GPS `/match`.
+   */
+  async nearestPoint(opts: { lat: number; lng: number }): Promise<LatLng | null> {
+    const base = this.resolveBaseUrl();
+    if (!base) return null;
+    if (!Number.isFinite(opts.lat) || !Number.isFinite(opts.lng)) return null;
+
+    const url = `${base}/nearest/v1/${this.resolveProfile()}/${opts.lng},${opts.lat}?number=1`;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(NEAREST_TIMEOUT_MS) });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        this.logger.warn(`OSRM nearest ${res.status}: ${errBody.slice(0, 200)}`);
+        return null;
+      }
+      const data = (await res.json()) as OsrmNearestResponse;
+      return parseOsrmNearestResponse(data);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.warn(`OSRM nearest failed: ${message}`);
+      return null;
+    }
+  }
+
+  /** Snap each point; keep original when nearest fails. */
+  async snapPointsToRoad(points: LatLng[]): Promise<OsrmSnapPointsResult> {
+    if (points.length === 0) {
+      return { points: [], snappedCount: 0, unsnappedCount: 0 };
+    }
+    const out: LatLng[] = [];
+    let snappedCount = 0;
+    let unsnappedCount = 0;
+    // Sequential — visit counts are small; avoids bursting OSRM on day open.
+    for (const p of points) {
+      const snapped = await this.nearestPoint(p);
+      if (snapped) {
+        out.push(snapped);
+        snappedCount += 1;
+      } else {
+        out.push(p);
+        unsnappedCount += 1;
+      }
+    }
+    return { points: out, snappedCount, unsnappedCount };
+  }
+
   async routeLeg(opts: {
     origin: LatLng;
     destination: LatLng;
@@ -66,6 +123,11 @@ export class OsrmRoutingService {
       geometries: "geojson",
       steps: "false",
     });
+    // Multi-stop visit legs: prefer continuing along the road vs sharp courtyard U-turns.
+    // Plain A→B (and GPS stitch gaps) leave this off.
+    if (opts.intermediates.length > 0) {
+      params.set("continue_straight", "true");
+    }
     const url = `${base}/route/v1/${this.resolveProfile()}/${coordPath}?${params.toString()}`;
 
     try {

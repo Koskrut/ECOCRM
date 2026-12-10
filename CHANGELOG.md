@@ -4,7 +4,25 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.271**.)_
+_(планируемые изменения после **0.2.272**.)_
+
+## [0.2.272] — 2026-12-10
+
+### Summary
+
+Патч **0.2.272**: маршрути по візитах більше не ріжуть дворами — OSRM `car-field` profile + snap `/nearest` перед `/route`.
+
+### Fixed
+
+- **OSRM courtyard shortcuts:** `deploy/osrm/profiles/car-field.lua` штрафує service/living_street; перед `/route` — `/nearest` для waypoints (піни на карті лишаються на адресі); multi-stop — `continue_straight=true`.
+- **Cache keys:** `routeWaypointsCacheKey` враховує snapped coords, щоб pre/post nearest не колізили.
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.272`**.
+- Нових Prisma-міграцій немає.
+- **Обовʼязково після deploy backend:** rebuild+rsync OSRM-графа з `car-field.lua` (`deploy/osrm/build-ukraine-graph.sh` / README); інакше profile на сервері старий.
+- Опційно: перерахувати DRAFT fuel (`bulk-recalculate-fuel-range`) для днів із кривими маршрутами.
 
 ## [0.2.271] — 2026-12-10
 

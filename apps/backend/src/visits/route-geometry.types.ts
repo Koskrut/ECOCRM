@@ -35,6 +35,10 @@ export type RouteGeometryQuality = {
   pathDistanceMismatch?: boolean;
   /** Haversine sum of returned map path (km), for diagnostics. */
   displayPathPolylineKm?: number | null;
+  /** Visit/errand/anchor waypoints snapped via OSRM /nearest before /route. */
+  snappedVisitCount?: number;
+  /** Waypoints that kept raw coords because /nearest failed. */
+  unsnappedVisitCount?: number;
 };
 
 export type RouteGeometryWaypoint = LatLng & {

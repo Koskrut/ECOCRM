@@ -25,6 +25,15 @@ export type OsrmMatchResponse = {
   }>;
 };
 
+export type OsrmNearestResponse = {
+  code?: string;
+  waypoints?: Array<{
+    location?: [number, number];
+    distance?: number;
+    name?: string;
+  }>;
+};
+
 function parseGeojsonPath(
   geometry: { type?: string; coordinates?: Array<[number, number]> } | undefined,
 ): LatLng[] | null {
@@ -129,4 +138,31 @@ export function buildOsrmCoordinatePath(
 
 export function buildOsrmTraceCoordinatePath(points: LatLng[]): string {
   return points.map((p) => `${p.lng},${p.lat}`).join(";");
+}
+
+/** Parse OSRM `/nearest/v1/...` — snap a pin to the nearest routable edge. */
+export function parseOsrmNearestResponse(data: OsrmNearestResponse): LatLng | null {
+  if (data.code !== "Ok") return null;
+  const loc = data.waypoints?.[0]?.location;
+  if (!Array.isArray(loc) || loc.length < 2) return null;
+  const lng = loc[0];
+  const lat = loc[1];
+  if (typeof lat !== "number" || typeof lng !== "number") return null;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return { lat, lng };
+}
+
+/**
+ * Cache key for visit multi-leg routes. Uses snapped coords when provided so
+ * courtyard pins and street snaps do not collide in the cache.
+ */
+export function routeWaypointsCacheKey(
+  origin: LatLng,
+  intermediates: LatLng[],
+  destination: LatLng,
+  opts?: { snapTag?: string },
+): string {
+  const fmt = (p: LatLng) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+  const body = [fmt(origin), ...intermediates.map(fmt), fmt(destination)].join("|");
+  return opts?.snapTag ? `${body}|${opts.snapTag}` : body;
 }
