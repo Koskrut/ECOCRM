@@ -65,8 +65,14 @@ export type FuelCalculationSnapshot = {
   /** When road snap failed (loop collapse, etc.). */
   snapFailureReason?: string | null;
   trackMetricsSource?: TrackMetricsSource;
-  /** Visit-order route distance (km), reference / fallback. */
+  /** Visit-order route distance (km), reference / floor. */
   visitRouteKm?: number | null;
+  /** visits × CAP for the day (v3). */
+  gpsCapKm?: number | null;
+  /** Whether snapped GPS was usable for v3 money. */
+  gpsUsable?: boolean;
+  /** Trash-hole reason when GPS was excluded from money. */
+  gpsExcludedReason?: string | null;
   /** Why GPS was not used when falling back to visits (hard reject). */
   compensationIneligibleReason?: string | null;
   /** 0–1 GPS coverage of shift duration. */

@@ -1,9 +1,11 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import {
+  ERRAND_COMPLETED_EVENT,
   FUEL_PROFILE_PRICE_CHANGED,
   SHIFT_ENDED_EVENT,
   VISIT_COMPLETED_EVENT,
+  type ErrandCompletedEvent,
   type FuelProfilePriceChangedEvent,
   type ShiftEndedEvent,
   type VisitCompletedEvent,
@@ -31,6 +33,21 @@ export class FieldFuelListener {
     } catch (err) {
       this.logger.warn(
         `Fuel recalc failed for ${payload.ownerId} ${payload.dateStr}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  @OnEvent(ERRAND_COMPLETED_EVENT, { async: true })
+  async onErrandCompleted(payload: ErrandCompletedEvent) {
+    try {
+      await this.fuel.recalculateForOwner(payload.ownerId, payload.dateStr, {
+        createIfMissing: true,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Fuel recalc after errand failed for ${payload.ownerId} ${payload.dateStr}: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );

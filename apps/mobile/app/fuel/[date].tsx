@@ -70,6 +70,7 @@ type FuelDayResponse = {
     calculationSnapshot?: {
       payoutConfirmedStopCount?: number;
       payoutPlanStopCount?: number;
+      payoutReason?: string | null;
       fuelPricePerLiter?: number | null;
       fuelPriceSource?: "receipt" | "profile" | "none";
     } | null;
@@ -324,10 +325,29 @@ export default function FuelDayScreen() {
                 </Text>
                 <Text style={[theme.typography.caption, { color: theme.colors.primaryText, marginTop: 2 }]}>
                   {(() => {
+                    const reason = r.calculationSnapshot?.payoutReason ?? null;
+                    if (reason) {
+                      if (reason === "fact_gps_capped") return t("fuel.payoutSourceGpsCapped");
+                      if (
+                        reason === "fact_gps_over_visits" ||
+                        reason === "fact_gps_whole_track"
+                      ) {
+                        return t("fuel.payoutSourceGps");
+                      }
+                      if (reason === "fact_visits_floor" || reason.startsWith("fact_visits_floor:")) {
+                        return t("fuel.payoutSourceVisits");
+                      }
+                      if (reason.startsWith("fact_visits_holey_track:")) {
+                        return t("fuel.payoutSourceVisitsLegacy");
+                      }
+                      if (reason === "none_non_vehicle_day" || reason.startsWith("none_")) {
+                        return t("fuel.payoutSourceReview");
+                      }
+                    }
                     if (data?.compensationFactKind === "planned") return t("fuel.payoutSourcePlan");
                     if (data?.compensationFactKind === "fact_gps") return t("fuel.payoutSourceGps");
                     if (data?.compensationFactKind === "none") return t("fuel.payoutSourceReview");
-                    return t("fuel.payoutSourceVisits");
+                    return t("fuel.payoutSourceVisitsLegacy");
                   })()}
                   {r.metricsSource ? ` · ${r.metricsSource}` : ""}
                 </Text>

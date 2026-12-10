@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   FuelCompensationStatus,
   RouteErrandKind,
@@ -11,6 +12,7 @@ import {
   type Prisma,
 } from "@prisma/client";
 import type { AuthUser } from "../auth/auth.types";
+import { ERRAND_COMPLETED_EVENT } from "../field/field.events";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   verifyVisitAgainstPlannedLocation,
@@ -147,7 +149,10 @@ function mapErrand(e: {
 
 @Injectable()
 export class RouteErrandsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly eventEmitter: EventEmitter2,
+  ) {}
 
   private parseDate(dateStr: string): Date {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
@@ -489,6 +494,10 @@ export class RouteErrandsService {
           : {}),
       },
     });
+    void this.eventEmitter.emitAsync(ERRAND_COMPLETED_EVENT, {
+      ownerId: updated.ownerId,
+      dateStr: asDateKey(updated.date),
+    });
     return mapErrand(updated);
   }
 
@@ -523,6 +532,10 @@ export class RouteErrandsService {
         completeGpsAccuracyM: null,
         completeDistanceToPlannedM: null,
       },
+    });
+    void this.eventEmitter.emitAsync(ERRAND_COMPLETED_EVENT, {
+      ownerId: updated.ownerId,
+      dateStr: asDateKey(updated.date),
     });
     return mapErrand(updated);
   }

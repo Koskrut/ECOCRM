@@ -9,17 +9,32 @@ import {
   type TrackCompensationInput,
 } from "../visits/route-routing.util";
 
-/** Snapshot marker so getOrCreateDay migrates DRAFT/REJECTED onto GPS payout. */
-export const FUEL_PAYOUT_POLICY = "gps_primary_visits_fallback";
+/** Snapshot marker so getOrCreateDay migrates DRAFT/REJECTED onto the current payout. */
+export const FUEL_PAYOUT_POLICY = "visits_floor_gps_capped_v3";
 /**
- * Whole snapped GPS track, otherwise the closed-visit+errand road. Plan km is display only.
+ * Visits floor + GPS over visits capped at +35%. Plan km is display only.
  * Bump so DRAFT/REJECTED remigrate via getOrCreateDay. Frozen rows stay.
- * v2: completed route errands (post/school/home) join the visits road.
  */
-export const FUEL_PAYOUT_POLICY_VERSION = "gps_primary_visits_fallback_v2";
+export const FUEL_PAYOUT_POLICY_VERSION = "visits_floor_gps_capped_v3";
 
-/** Visit road of at least 2 km: a whole track is not shorter than half of it. */
+/** Max GPS payout relative to the visits road (same number as TRACK_VS_VISITS_MAX_RATIO). */
+export const FUEL_GPS_OVER_VISITS_CAP_RATIO = TRACK_VS_VISITS_MAX_RATIO;
+
+/** Visit road of at least 2 km: a whole track is not shorter than half of it (audit hole). */
 const TRACK_VS_VISITS_MIN_RATIO = 0.5;
+
+/**
+ * Hole reasons that make GPS unusable for money under v3.
+ * Soft holes (coverage / early end / vs-visits sanity) no longer exclude GPS.
+ */
+export const GPS_TRASH_HOLE_REASONS = [
+  "gps_snap_loop_collapse",
+  "no_tracking_shift",
+  "insufficient_gps_samples",
+  "track_too_short",
+] as const;
+
+const GPS_TRASH_HOLE_SET = new Set<string>(GPS_TRASH_HOLE_REASONS);
 
 /**
  * @deprecated Money path no longer uses DONE-guard. Kept for callers/tests that still
@@ -39,6 +54,10 @@ export type CompensationPayoutResult = {
   confirmedStopCount: number;
   /** Total stops on the route plan — informational only. */
   planStopCount: number;
+  /** visits * CAP when visits usable; else null. */
+  gpsCapKm: number | null;
+  gpsUsable: boolean;
+  gpsExcludedReason: string | null;
 };
 
 export type CompensationPayoutInput = {
@@ -84,6 +103,7 @@ export const FUEL_HOLE_WARNING_CODES = [
   "gps_track_degraded",
   "gps_track_ineligible",
   "gps_partial_coverage",
+  "gps_capped_over_visits",
 ] as const;
 
 const FUEL_HOLE_WARNING_SET = new Set<string>(FUEL_HOLE_WARNING_CODES);
@@ -94,6 +114,11 @@ export function fuelWarningLightsTriangle(code: string): boolean {
 
 function kmUsable(km: number | null | undefined): km is number {
   return km != null && Number.isFinite(km) && km >= MIN_TRACK_COMPENSATION_KM;
+}
+
+/** Round money kilometres to 0.1 km. */
+export function roundCompensationKm(km: number): number {
+  return Math.round(km * 10) / 10;
 }
 
 /** @deprecated Selector no longer reads DONE-guard for money. */
@@ -130,9 +155,8 @@ function timeMs(value: Date | string | null | undefined): number | null {
 }
 
 /**
- * Null when the snapped track is whole and can be paid.
- * Otherwise the first reason the track is holey or empty.
- * plannedKm is not an input: the morning plan never makes a track whole.
+ * Null when the snapped track is whole (audit / whole-track-only path).
+ * Soft holes still returned for warnings; v3 money uses {@link assessGpsUsable} instead.
  */
 export function wholeTrackHoleReason(input: CompensationPayoutInput): string | null {
   if (input.snapFailureReason === "gps_snap_loop_collapse") return "gps_snap_loop_collapse";
@@ -166,18 +190,61 @@ export function wholeTrackHoleReason(input: CompensationPayoutInput): string | n
 }
 
 /**
- * Money:
+ * GPS usable for v3 money: snapped ≥ 0.5 km and not a trash hole.
+ * Soft holes (coverage / early end / vs-visits) do not exclude GPS.
+ */
+export function assessGpsUsable(input: CompensationPayoutInput): {
+  usable: boolean;
+  excludedReason: string | null;
+  hole: string | null;
+} {
+  const hole = wholeTrackHoleReason(input);
+
+  if (input.snapFailureReason === "gps_snap_loop_collapse") {
+    return { usable: false, excludedReason: "gps_snap_loop_collapse", hole };
+  }
+  if (!input.hasTrackingEnabledShift) {
+    return { usable: false, excludedReason: "no_tracking_shift", hole };
+  }
+  if ((input.filteredSampleCount ?? 0) < MIN_TRACK_COMPENSATION_SAMPLES) {
+    return { usable: false, excludedReason: "insufficient_gps_samples", hole };
+  }
+  const snapped = input.snappedTrackDistanceKm;
+  if (snapped == null || !Number.isFinite(snapped) || snapped < MIN_TRACK_COMPENSATION_KM) {
+    return { usable: false, excludedReason: "track_too_short", hole: hole ?? "track_too_short" };
+  }
+  if (hole != null && GPS_TRASH_HOLE_SET.has(hole)) {
+    return { usable: false, excludedReason: hole, hole };
+  }
+  return { usable: true, excludedReason: null, hole };
+}
+
+/**
+ * Money (v3):
  * - WALK_TRANSIT → none
- * - Whole snapped GPS track → fact_gps (fact_gps_whole_track)
- * - Holey or empty track with a visit road → fact_visits (fact_visits_holey_track + reason)
- * - Neither → null and compensation_review_required
- * plannedKm is stored for the morning picture and is never compensationKm.
+ * - visits usable && gps usable → max(visits, min(gps, visits×CAP))
+ * - visits usable && !gps → visits
+ * - !visits && whole track → gps
+ * - else → null + compensation_review_required
+ * plannedKm is never compensationKm.
  */
 export function selectCompensationPayout(input: CompensationPayoutInput): CompensationPayoutResult {
   const planVisitIds = input.planVisitIds ?? [];
   const doneVisitIds = input.doneVisitIds ?? [];
   const confirmedIds = confirmedPlanVisitIds(planVisitIds, doneVisitIds);
   const counts = emptyCounts(planVisitIds, confirmedIds.length);
+
+  const gps = assessGpsUsable(input);
+  const visitsKm = kmUsable(input.visitRouteKm) ? input.visitRouteKm : null;
+  const gpsCapKm =
+    visitsKm != null ? roundCompensationKm(visitsKm * FUEL_GPS_OVER_VISITS_CAP_RATIO) : null;
+
+  const baseMeta = {
+    ...counts,
+    gpsCapKm,
+    gpsUsable: gps.usable,
+    gpsExcludedReason: gps.excludedReason,
+  };
 
   if (input.mobilityMode === "WALK_TRANSIT") {
     return {
@@ -186,31 +253,66 @@ export function selectCompensationPayout(input: CompensationPayoutInput): Compen
       payoutReason: "none_non_vehicle_day",
       warnings: ["non_vehicle_day"],
       ineligibleReason: "non_vehicle_day",
-      ...counts,
+      ...baseMeta,
     };
   }
 
-  const hole = wholeTrackHoleReason(input);
-  if (hole == null && input.snappedTrackDistanceKm != null) {
+  if (visitsKm != null && gps.usable) {
+    const gpsKm = input.snappedTrackDistanceKm as number;
+    const cap = visitsKm * FUEL_GPS_OVER_VISITS_CAP_RATIO;
+
+    if (gpsKm > cap) {
+      return {
+        kind: "fact_gps",
+        compensationKm: roundCompensationKm(cap),
+        payoutReason: "fact_gps_capped",
+        warnings: ["gps_capped_over_visits"],
+        ineligibleReason: null,
+        ...baseMeta,
+      };
+    }
+    if (gpsKm > visitsKm) {
+      return {
+        kind: "fact_gps",
+        compensationKm: roundCompensationKm(gpsKm),
+        payoutReason: "fact_gps_over_visits",
+        warnings: [],
+        ineligibleReason: null,
+        ...baseMeta,
+      };
+    }
+    return {
+      kind: "fact_visits",
+      compensationKm: roundCompensationKm(visitsKm),
+      payoutReason: "fact_visits_floor",
+      warnings: gps.hole ? [gps.hole] : [],
+      ineligibleReason: null,
+      ...baseMeta,
+    };
+  }
+
+  if (visitsKm != null && !gps.usable) {
+    const reason = gps.excludedReason ?? gps.hole ?? "no_tracking_shift";
+    return {
+      kind: "fact_visits",
+      compensationKm: roundCompensationKm(visitsKm),
+      payoutReason: `fact_visits_floor:${reason}`,
+      warnings: [reason],
+      ineligibleReason: reason,
+      ...baseMeta,
+    };
+  }
+
+  // No usable visits road — pay whole GPS track if it is whole (same as v2).
+  const wholeTrackKm = input.snappedTrackDistanceKm;
+  if (gps.hole == null && kmUsable(wholeTrackKm)) {
     return {
       kind: "fact_gps",
-      compensationKm: input.snappedTrackDistanceKm,
+      compensationKm: roundCompensationKm(wholeTrackKm),
       payoutReason: "fact_gps_whole_track",
       warnings: [],
       ineligibleReason: null,
-      ...counts,
-    };
-  }
-
-  if (kmUsable(input.visitRouteKm)) {
-    const reason = hole ?? "no_tracking_shift";
-    return {
-      kind: "fact_visits",
-      compensationKm: input.visitRouteKm,
-      payoutReason: `fact_visits_holey_track:${reason}`,
-      warnings: [reason],
-      ineligibleReason: reason,
-      ...counts,
+      ...baseMeta,
     };
   }
 
@@ -219,8 +321,8 @@ export function selectCompensationPayout(input: CompensationPayoutInput): Compen
     compensationKm: null,
     payoutReason: "none_no_track_no_visits",
     warnings: ["compensation_review_required"],
-    ineligibleReason: hole ?? "compensation_unavailable",
-    ...counts,
+    ineligibleReason: gps.excludedReason ?? gps.hole ?? "compensation_unavailable",
+    ...baseMeta,
   };
 }
 

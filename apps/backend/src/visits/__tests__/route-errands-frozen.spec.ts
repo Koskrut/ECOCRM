@@ -19,7 +19,8 @@ describe("RouteErrandsService frozen fuel day guard", () => {
         },
       },
     };
-    const svc = new RouteErrandsService(prisma as never);
+    const events = { emitAsync: async () => undefined };
+    const svc = new RouteErrandsService(prisma as never, events as never);
     const actor = { id: "u1", role: "MANAGER" } as never;
 
     // Bypass resolveSingleOwnerId by stubbing via assertCanAccessOwner path — use self owner.
@@ -45,7 +46,8 @@ describe("RouteErrandsService frozen fuel day guard", () => {
         findUnique: async () => ({ compensationStatus: FuelCompensationStatus.APPROVED }),
       },
     };
-    const svc = new RouteErrandsService(prisma as never);
+    const events = { emitAsync: async () => undefined };
+    const svc = new RouteErrandsService(prisma as never, events as never);
     const assertFrozen = (
       svc as unknown as { assertDayNotFrozen: (ownerId: string, date: Date) => Promise<void> }
     ).assertDayNotFrozen.bind(svc);

@@ -1,11 +1,14 @@
 /**
  * Force-recalculate FuelDayReport rows for a date range (optional owner).
- * Dry-run by default — pass --apply to write.
+ * Dry-run by default — prints old → new km/amount without writing. Pass --apply to write.
+ *
+ * Frozen statuses (SUBMITTED/APPROVED/PAID) are skipped for writes; dry-run still shows
+ * what v3 would compute if the row were editable.
  *
  * Usage (from apps/backend):
- *   npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=2026-07-01 --to=2026-07-31
- *   npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=2026-07-01 --to=2026-07-31 --owner=<id> --apply
- *   npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=2026-07-01 --to=2026-07-31 --drafts-only --apply
+ *   npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=2026-12-01 --to=2026-12-08
+ *   npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=2026-12-01 --to=2026-12-08 --owner=<id> --apply
+ *   npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=2026-12-01 --to=2026-12-08 --drafts-only --apply
  */
 
 import "dotenv/config";
@@ -13,6 +16,7 @@ import { FuelCompensationStatus } from "@prisma/client";
 import { NestFactory } from "@nestjs/core";
 
 import { AppModule } from "../src/app.module";
+import { isFrozenFuelStatus } from "../src/field/field-fuel-day";
 import { FieldFuelService } from "../src/field/field-fuel.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 
@@ -57,7 +61,7 @@ async function main() {
     const where: {
       date: { gte: Date; lte: Date };
       ownerId?: string;
-      compensationStatus?: FuelCompensationStatus;
+      compensationStatus?: FuelCompensationStatus | { in: FuelCompensationStatus[] };
     } = {
       date: {
         gte: new Date(`${args.from}T00:00:00.000Z`),
@@ -65,7 +69,11 @@ async function main() {
       },
     };
     if (args.owner) where.ownerId = args.owner;
-    if (args.draftsOnly) where.compensationStatus = FuelCompensationStatus.DRAFT;
+    if (args.draftsOnly) {
+      where.compensationStatus = {
+        in: [FuelCompensationStatus.DRAFT, FuelCompensationStatus.REJECTED],
+      };
+    }
 
     const reports = await prisma.fuelDayReport.findMany({
       where,
@@ -81,16 +89,37 @@ async function main() {
     });
 
     console.log(
-      `[bulk-recalculate-fuel] mode=${args.apply ? "APPLY" : "DRY-RUN"} reports=${reports.length}`,
+      `[bulk-recalculate-fuel] mode=${args.apply ? "APPLY" : "DRY-RUN"} policy=visits_floor_gps_capped_v3 reports=${reports.length}`,
     );
 
     let done = 0;
+    let skippedFrozen = 0;
     for (const r of reports) {
       const dateStr = ymdFromDate(r.date);
+      const frozen = isFrozenFuelStatus(r.compensationStatus);
+      const preview = await fuel.recalculateForOwner(r.ownerId, dateStr, {
+        dryRun: true,
+        createIfMissing: false,
+      });
+      const newKm = preview?.report.compensationKm ?? null;
+      const newAmount = preview?.report.amountEstimated ?? null;
+      const reason =
+        (preview?.report.calculationSnapshot as { payoutReason?: string } | null)?.payoutReason ??
+        "?";
+
       console.log(
-        `${args.apply ? "" : "[dry-run] "}recalc owner=${r.ownerId} date=${dateStr} km=${r.compensationKm ?? "null"} amount=${r.amountEstimated ?? "null"} src=${r.metricsSource} status=${r.compensationStatus}`,
+        `${args.apply && !frozen ? "" : "[dry-run] "}` +
+          `owner=${r.ownerId} date=${dateStr} status=${r.compensationStatus} ` +
+          `km ${r.compensationKm ?? "null"} → ${newKm ?? "null"} ` +
+          `amount ${r.amountEstimated ?? "null"} → ${newAmount ?? "null"} ` +
+          `reason=${reason}`,
       );
+
       if (args.apply) {
+        if (frozen) {
+          skippedFrozen += 1;
+          continue;
+        }
         await fuel.recalculateForOwner(r.ownerId, dateStr);
         done += 1;
       }
@@ -98,8 +127,8 @@ async function main() {
 
     console.log(
       args.apply
-        ? `Recalculated ${done} report(s).`
-        : "Dry run complete. Pass --apply to write.",
+        ? `Recalculated ${done} report(s); skipped frozen ${skippedFrozen}.`
+        : "Dry run complete. Pass --apply to write editable rows (DRAFT/REJECTED).",
     );
   } finally {
     await app.close();

@@ -7,6 +7,7 @@ import {
   confirmedPlanVisitIds,
   extraDoneVisitIds,
   fuelWarningLightsTriangle,
+  FUEL_GPS_OVER_VISITS_CAP_RATIO,
   selectCompensationPayout,
   type CompensationPayoutInput,
 } from "../field-fuel.payout.util";
@@ -40,22 +41,134 @@ function carDay(partial: Partial<CompensationPayoutInput>): CompensationPayoutIn
   };
 }
 
-describe("selectCompensationPayout gps primary", () => {
-  it("errand-stretched visit road keeps a longer GPS track under 1.35×", () => {
-    // 60/40 = 1.5 → reject; with errand road 52 km, 60/52 ≈ 1.15 → accept GPS.
-    const withoutErrand = selectCompensationPayout(
+describe("selectCompensationPayout visits_floor_gps_capped_v3", () => {
+  it("GPS below visits → visits floor (04.12 shape)", () => {
+    const r = selectCompensationPayout(
+      carDay({ visitRouteKm: 17.9, snappedTrackDistanceKm: 16.7 }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 17.9);
+    assert.equal(r.payoutReason, "fact_visits_floor");
+  });
+
+  it("GPS above visits within cap → GPS (08.12 shape)", () => {
+    const r = selectCompensationPayout(
+      carDay({ visitRouteKm: 21.7, snappedTrackDistanceKm: 24.6 }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 24.6);
+    assert.equal(r.payoutReason, "fact_gps_over_visits");
+  });
+
+  it("GPS above visits×CAP → capped + warning", () => {
+    const r = selectCompensationPayout(
+      carDay({ visitRouteKm: 7.3, snappedTrackDistanceKm: 16.8 }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 9.9);
+    assert.equal(r.payoutReason, "fact_gps_capped");
+    assert.ok(r.warnings.includes("gps_capped_over_visits"));
+    assert.equal(r.gpsCapKm, 9.9);
+  });
+
+  it("track_too_short → visits floor with hole suffix", () => {
+    const r = selectCompensationPayout(
       carDay({
-        plannedKm: 40,
-        visitRouteKm: 40,
-        snappedTrackDistanceKm: 60,
-        planVisitIds: ["a", "b"],
-        doneVisitIds: ["a", "b"],
+        visitRouteKm: 37.6,
+        snappedTrackDistanceKm: 0.3,
+        filteredSampleCount: 200,
       }),
     );
-    assert.equal(withoutErrand.kind, "fact_visits");
-    assert.ok(withoutErrand.warnings.includes("gps_implausibly_long_vs_visits"));
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 37.6);
+    assert.equal(r.payoutReason, "fact_visits_floor:track_too_short");
+    assert.equal(r.gpsUsable, false);
+  });
 
-    const withErrand = selectCompensationPayout(
+  it("loop collapse → visits floor, GPS excluded", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        visitRouteKm: 20,
+        snappedTrackDistanceKm: 50,
+        snapFailureReason: "gps_snap_loop_collapse",
+      }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 20);
+    assert.equal(r.payoutReason, "fact_visits_floor:gps_snap_loop_collapse");
+  });
+
+  it("low coverage no longer excludes GPS when GPS > visits", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        visitRouteKm: 25,
+        snappedTrackDistanceKm: 30,
+        coverageRatio: 0.4,
+      }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 30);
+    assert.equal(r.payoutReason, "fact_gps_over_visits");
+    assert.equal(r.gpsUsable, true);
+  });
+
+  it("no visits + whole track → fact_gps_whole_track", () => {
+    const r = selectCompensationPayout(
+      carDay({ visitRouteKm: null, snappedTrackDistanceKm: 12.0 }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 12.0);
+    assert.equal(r.payoutReason, "fact_gps_whole_track");
+  });
+
+  it("nothing usable → review required", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        visitRouteKm: null,
+        snappedTrackDistanceKm: null,
+        hasTrackingEnabledShift: false,
+        filteredSampleCount: 0,
+      }),
+    );
+    assert.equal(r.kind, "none");
+    assert.equal(r.compensationKm, null);
+    assert.ok(r.warnings.includes("compensation_review_required"));
+  });
+
+  it("WALK_TRANSIT → none", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        mobilityMode: "WALK_TRANSIT",
+        visitRouteKm: 20,
+        snappedTrackDistanceKm: 20,
+      }),
+    );
+    assert.equal(r.kind, "none");
+    assert.equal(r.compensationKm, null);
+    assert.equal(r.payoutReason, "none_non_vehicle_day");
+  });
+
+  it("exact CAP boundary is over_visits, not capped", () => {
+    const r = selectCompensationPayout(
+      carDay({ visitRouteKm: 10, snappedTrackDistanceKm: 13.5 }),
+    );
+    assert.equal(FUEL_GPS_OVER_VISITS_CAP_RATIO, 1.35);
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 13.5);
+    assert.equal(r.payoutReason, "fact_gps_over_visits");
+  });
+
+  it("v2 regress: visits larger than GPS pays visits (was GPS-primary)", () => {
+    const r = selectCompensationPayout(
+      carDay({ visitRouteKm: 78.9, snappedTrackDistanceKm: 43.3 }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 78.9);
+    assert.equal(r.payoutReason, "fact_visits_floor");
+  });
+
+  it("errand-stretched road: GPS within 1.35× still paid", () => {
+    const r = selectCompensationPayout(
       carDay({
         plannedKm: 40,
         visitRouteKm: 52,
@@ -64,24 +177,24 @@ describe("selectCompensationPayout gps primary", () => {
         doneVisitIds: ["a", "b"],
       }),
     );
-    assert.equal(withErrand.kind, "fact_gps");
-    assert.equal(withErrand.compensationKm, 60);
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 60);
+    assert.equal(r.payoutReason, "fact_gps_over_visits");
   });
 
-  it("WALK_TRANSIT → none even with a whole track", () => {
+  it("GPS above 1.35× of visits without errand stretch is capped", () => {
     const r = selectCompensationPayout(
       carDay({
-        mobilityMode: "WALK_TRANSIT",
-        plannedKm: 119,
-        visitRouteKm: 119,
-        snappedTrackDistanceKm: 40,
-        planVisitIds: ["a"],
-        doneVisitIds: ["a"],
+        plannedKm: 40,
+        visitRouteKm: 40,
+        snappedTrackDistanceKm: 60,
+        planVisitIds: ["a", "b"],
+        doneVisitIds: ["a", "b"],
       }),
     );
-    assert.equal(r.kind, "none");
-    assert.equal(r.compensationKm, null);
-    assert.equal(r.payoutReason, "none_non_vehicle_day");
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 54);
+    assert.equal(r.payoutReason, "fact_gps_capped");
   });
 
   it("Бояркова 02.11: whole 18.1 km track, not the 68.5 plan, with 0 visits", () => {
@@ -99,7 +212,7 @@ describe("selectCompensationPayout gps primary", () => {
     assert.notEqual(r.compensationKm, 68.5);
   });
 
-  it("Бояркова 24.11: holey 3.5 km track keeps the ~80 km visit road", () => {
+  it("Бояркова 24.11: short GPS with low coverage keeps visits floor", () => {
     const r = selectCompensationPayout(
       carDay({
         plannedKm: 90,
@@ -108,100 +221,10 @@ describe("selectCompensationPayout gps primary", () => {
         coverageRatio: 0.4,
       }),
     );
+    // 3.5 < 80 → visits floor; low coverage does not exclude but GPS is below floor
     assert.equal(r.kind, "fact_visits");
     assert.equal(r.compensationKm, 80);
-    assert.equal(r.payoutReason, "fact_visits_holey_track:gps_low_coverage");
-    assert.ok(r.warnings.includes("gps_low_coverage"));
-    assert.notEqual(r.compensationKm, 0);
-    assert.notEqual(r.compensationKm, 3.5);
-  });
-
-  it("Бояркова 27.11: whole 86.8 km track with 0 visits is paid", () => {
-    const r = selectCompensationPayout(
-      carDay({
-        plannedKm: 40,
-        snappedTrackDistanceKm: 86.8,
-        visitRouteKm: null,
-        coverageRatio: 0.85,
-        doneVisitIds: [],
-      }),
-    );
-    assert.equal(r.kind, "fact_gps");
-    assert.equal(r.compensationKm, 86.8);
-    assert.equal(r.payoutReason, "fact_gps_whole_track");
-  });
-
-  it("Бояркова 27.11: low coverage or a collapsed loop does not pay 86.8", () => {
-    const low = selectCompensationPayout(
-      carDay({
-        snappedTrackDistanceKm: 86.8,
-        visitRouteKm: 4.2,
-        coverageRatio: 0.5,
-      }),
-    );
-    assert.equal(low.kind, "fact_visits");
-    assert.equal(low.compensationKm, 4.2);
-    assert.match(low.payoutReason, /^fact_visits_holey_track:/);
-
-    const loop = selectCompensationPayout(
-      carDay({
-        snappedTrackDistanceKm: 86.8,
-        visitRouteKm: 4.2,
-        coverageRatio: 0.95,
-        snapFailureReason: "gps_snap_loop_collapse",
-      }),
-    );
-    assert.equal(loop.compensationKm, 4.2);
-    assert.equal(loop.payoutReason, "fact_visits_holey_track:gps_snap_loop_collapse");
-  });
-
-  it("Расходчикова 06.11: whole 20 km track, not the 123 km plan", () => {
-    const r = selectCompensationPayout(
-      carDay({
-        plannedKm: 123,
-        snappedTrackDistanceKm: 20,
-        visitRouteKm: null,
-      }),
-    );
-    assert.equal(r.kind, "fact_gps");
-    assert.equal(r.compensationKm, 20);
-    assert.notEqual(r.compensationKm, 123);
-  });
-
-  it("Расходчикова 10.11: whole 81 km track, not the 272 km plan", () => {
-    const r = selectCompensationPayout(
-      carDay({
-        plannedKm: 272,
-        snappedTrackDistanceKm: 81,
-        visitRouteKm: 70,
-        planVisitIds: plan8,
-        doneVisitIds: plan8,
-      }),
-    );
-    assert.equal(r.kind, "fact_gps");
-    assert.equal(r.compensationKm, 81);
-    assert.notEqual(r.compensationKm, 272);
-  });
-
-  it("Бандура month shape: whole days sum to the track, not the plan", () => {
-    const days = [
-      { snapped: 400, plan: 520 },
-      { snapped: 300, plan: 410 },
-      { snapped: 321, plan: 390 },
-    ];
-    const paid = days.reduce(
-      (sum, day) =>
-        sum +
-        (selectCompensationPayout(
-          carDay({ plannedKm: day.plan, snappedTrackDistanceKm: day.snapped, visitRouteKm: day.snapped }),
-        ).compensationKm ?? 0),
-      0,
-    );
-    assert.equal(paid, 1021);
-    assert.notEqual(
-      paid,
-      days.reduce((sum, day) => sum + day.plan, 0),
-    );
+    assert.equal(r.payoutReason, "fact_visits_floor");
   });
 
   it("a day with no points and no track gets no kilometres", () => {
@@ -234,7 +257,7 @@ describe("selectCompensationPayout gps primary", () => {
     );
     assert.equal(r.kind, "fact_visits");
     assert.equal(r.compensationKm, 26.5);
-    assert.notEqual(r.payoutReason, "planned_osrm_full");
+    assert.match(r.payoutReason, /^fact_visits_floor/);
   });
 
   it("paying the visit road does not light the table triangle by itself", () => {
@@ -245,8 +268,10 @@ describe("selectCompensationPayout gps primary", () => {
         coverageRatio: 0.4,
       }),
     );
-    assert.ok(r.warnings.length > 0);
-    assert.equal(r.warnings.every((code) => !fuelWarningLightsTriangle(code)), true);
+    assert.equal(
+      r.warnings.every((code) => !fuelWarningLightsTriangle(code)),
+      true,
+    );
   });
 });
 

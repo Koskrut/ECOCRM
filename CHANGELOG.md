@@ -4,7 +4,26 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.270**.)_
+_(планируемые изменения после **0.2.271**.)_
+
+## [0.2.271] — 2026-12-10
+
+### Summary
+
+Патч **0.2.271**: компенсація км `visits_floor_gps_capped_v3` — підлога по візитах, GPS до +35%; recalc після errand.
+
+### Changed
+
+- **Fuel payout v3** (`visits_floor_gps_capped_v3`): `max(visits, min(gps, visits×1.35))`; trash-hole (loop/no shift/short) → visits floor; soft holes більше не викидають GPS; plan km лише display.
+- **Recalc:** DRAFT/REJECTED мігрують на відкритті дня / «Перерахувати»; errand complete → fuel recalc; `bulk-recalculate-fuel-range` dry-run показує old→new, `--drafts-only` включає REJECTED, frozen skip на write.
+- **Mobile fuel day:** підписи джерела виплати (включно з cap +35%).
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.271`**.
+- Нових Prisma-міграцій немає.
+- Після deploy (опційно): `npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=YYYY-MM-01 --to=YYYY-MM-DD --drafts-only --apply`.
+- Mobile UI підписів — нова EAS-збірка (не обовʼязково для backend math).
 
 ## [0.2.270] — 2026-12-09
 

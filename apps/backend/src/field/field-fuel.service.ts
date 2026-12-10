@@ -308,7 +308,7 @@ export class FieldFuelService {
   async recalculateForOwner(
     ownerId: string,
     dateStr: string,
-    opts?: { createIfMissing?: boolean },
+    opts?: { createIfMissing?: boolean; dryRun?: boolean },
   ) {
     const actor = await this.actorForOwner(ownerId);
     return this.recalculate(actor, dateStr, opts);
@@ -317,12 +317,13 @@ export class FieldFuelService {
   async recalculate(
     actor: AuthUser | undefined,
     dateStr: string,
-    opts?: { createIfMissing?: boolean },
+    opts?: { createIfMissing?: boolean; dryRun?: boolean },
   ): Promise<FuelDayView | null> {
     if (!actor) throw new BadRequestException("User is required");
     const ownerId = actor.id;
     const date = this.parseUtcDay(dateStr);
     const createIfMissing = opts?.createIfMissing !== false;
+    const dryRun = opts?.dryRun === true;
 
     const existing = await this.findReportForKyivDay(ownerId, dateStr);
     if (existing && isFrozenFuelStatus(existing.compensationStatus)) {
@@ -443,6 +444,9 @@ export class FieldFuelService {
     snapshot.trackKm = snappedTrackDistanceKm ?? gpsCompensationKm;
     snapshot.trackMetricsSource = resolveTrackMetricsSource(factGpsMetrics.source);
     snapshot.visitRouteKm = factVisitsMetrics.distanceKm;
+    snapshot.gpsCapKm = payout.gpsCapKm;
+    snapshot.gpsUsable = payout.gpsUsable;
+    snapshot.gpsExcludedReason = payout.gpsExcludedReason;
     snapshot.compensationIneligibleReason = payout.ineligibleReason;
     snapshot.coverageRatio = geometryBundle.factGps.quality.coverageRatio ?? null;
     snapshot.filteredSampleCount = geometryBundle.factGps.quality.sampleCount;
@@ -558,25 +562,51 @@ export class FieldFuelService {
       visitCount,
       calculationSnapshot: snapshot as unknown as Prisma.InputJsonValue,
     };
-    const report = existing
-      ? await this.prisma.fuelDayReport.update({
-          where: { id: existing.id },
-          data: { ...persisted, date: writeDate, plannedKm, actualKm, compensationKm, litersEstimated },
-        })
-      : await this.prisma.fuelDayReport.create({
-          data: {
-            ownerId,
-            date: writeDate,
-            ...persisted,
-            compensationStatus: FuelCompensationStatus.DRAFT,
-          },
-        });
 
-    if (dayShift && plannedKm != null && !plannedAssessment.degraded) {
-      await this.prisma.fieldShift.update({
-        where: { id: dayShift.id },
-        data: { plannedDistanceKm: plannedKm },
-      });
+    let report: Prisma.FuelDayReportGetPayload<Record<string, never>>;
+    if (dryRun) {
+      report = {
+        ...(existing ?? {
+          id: "dry-run",
+          ownerId,
+          date: writeDate,
+          compensationStatus: FuelCompensationStatus.DRAFT,
+          managerNote: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }),
+        ...persisted,
+        plannedKm,
+        actualKm,
+        compensationKm,
+        litersEstimated,
+        amountEstimated: amountEstimated ?? null,
+        shiftId: dayShift?.id ?? existing?.shiftId ?? null,
+        metricsSource,
+        visitCount,
+        calculationSnapshot: snapshot as unknown as Prisma.JsonValue,
+      } as Prisma.FuelDayReportGetPayload<Record<string, never>>;
+    } else {
+      report = existing
+        ? await this.prisma.fuelDayReport.update({
+            where: { id: existing.id },
+            data: { ...persisted, date: writeDate, plannedKm, actualKm, compensationKm, litersEstimated },
+          })
+        : await this.prisma.fuelDayReport.create({
+            data: {
+              ownerId,
+              date: writeDate,
+              ...persisted,
+              compensationStatus: FuelCompensationStatus.DRAFT,
+            },
+          });
+
+      if (dayShift && plannedKm != null && !plannedAssessment.degraded) {
+        await this.prisma.fieldShift.update({
+          where: { id: dayShift.id },
+          data: { plannedDistanceKm: plannedKm },
+        });
+      }
     }
 
     const refuelData = await this.refuels.listForDay(actor, dateStr, ownerId);
@@ -720,6 +750,17 @@ export class FieldFuelService {
         : storedKm != null && liveKm == null
           ? true
           : storedKm != null && liveKm != null && Math.abs(storedKm - liveKm) > 0.05;
+    // Card «Маршрут по візитах» uses live factVisits; payout must not lag behind.
+    const storedVisitRouteKm = snapshot.visitRouteKm ?? null;
+    const liveVisitRouteKm = factVisitsMetrics.distanceKm;
+    const visitRouteKmStale =
+      storedVisitRouteKm == null && liveVisitRouteKm != null
+        ? liveVisitRouteKm >= 0.1
+        : storedVisitRouteKm != null && liveVisitRouteKm == null
+          ? storedVisitRouteKm >= 0.1
+          : storedVisitRouteKm != null &&
+            liveVisitRouteKm != null &&
+            Math.abs(storedVisitRouteKm - liveVisitRouteKm) > 0.1;
     const selectedPrice = selectFuelDayPrice(
       kyivCalendarDayYmd(dateStr),
       receiptPrices,
@@ -736,6 +777,7 @@ export class FieldFuelService {
         report.compensationStatus === FuelCompensationStatus.REJECTED) &&
       (storedKind !== liveKind ||
         kmStale ||
+        visitRouteKmStale ||
         visitSetStale ||
         errandSetStale ||
         priceStale ||
