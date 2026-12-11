@@ -54,6 +54,10 @@ type PlacesSearchTextResponse = {
 
 const PLACES_BASE_URL = "https://places.googleapis.com/v1";
 
+/** Defaults for Places API (New) — Ukrainian labels for UA addresses. */
+export const DEFAULT_PLACES_LANGUAGE_CODE = "uk";
+export const DEFAULT_PLACES_REGION_CODE = "UA";
+
 /** Full addresses plus streets (`route`) so partial street names appear while typing. */
 export const ADDRESS_AUTOCOMPLETE_PRIMARY_TYPES = [
   "street_address",
@@ -152,7 +156,7 @@ export async function autocompleteAddress(
 
   const body = {
     input: query,
-    languageCode: opts?.languageCode ?? "ru",
+    languageCode: opts?.languageCode ?? DEFAULT_PLACES_LANGUAGE_CODE,
     ...(opts?.regionCode ? { includedRegionCodes: [opts.regionCode] } : {}),
     ...(primaryTypes.length > 0 ? { includedPrimaryTypes: [...primaryTypes] } : {}),
   };
@@ -171,7 +175,7 @@ export async function autocompleteAddress(
     console.warn("Places autocomplete failed (retry without type filter)", res.status, errPayload);
     const fallbackBody = {
       input: query,
-      languageCode: opts?.languageCode ?? "ru",
+      languageCode: opts?.languageCode ?? DEFAULT_PLACES_LANGUAGE_CODE,
       ...(opts?.regionCode ? { includedRegionCodes: [opts.regionCode] } : {}),
     };
     res = await tryFetch(fallbackBody);
@@ -203,23 +207,38 @@ export async function autocompleteAddress(
     .slice(0, opts?.limit ?? 6);
 }
 
+/** Build Place Details (New) URL — exported for unit tests. */
+export function buildPlaceDetailsUrl(
+  placeId: string,
+  opts?: {
+    languageCode?: string;
+    regionCode?: string;
+    fields?: string[];
+  },
+): string {
+  const languageCode = opts?.languageCode ?? DEFAULT_PLACES_LANGUAGE_CODE;
+  const regionCode = opts?.regionCode ?? DEFAULT_PLACES_REGION_CODE;
+  const fields = opts?.fields ?? ["formattedAddress", "location", "addressComponents"];
+  const params = new URLSearchParams({
+    fields: fields.join(","),
+    languageCode,
+    regionCode,
+  });
+  return `${PLACES_BASE_URL}/places/${encodeURIComponent(placeId)}?${params.toString()}`;
+}
+
 export async function geocodePlace(
   mapsApiKey: string,
   placeId: string,
+  opts?: { languageCode?: string; regionCode?: string },
 ): Promise<GeocodedPlace | null> {
   if (!placeId || !mapsApiKey) return null;
 
   const fields = ["formattedAddress", "location", "addressComponents"];
-
-  const res = await fetch(
-    `${PLACES_BASE_URL}/places/${encodeURIComponent(
-      placeId,
-    )}?fields=${encodeURIComponent(fields.join(","))}`,
-    {
-      method: "GET",
-      headers: buildPlacesHeaders(mapsApiKey),
-    },
-  );
+  const res = await fetch(buildPlaceDetailsUrl(placeId, { ...opts, fields }), {
+    method: "GET",
+    headers: buildPlacesHeaders(mapsApiKey, fields.join(",")),
+  });
 
   if (!res.ok) {
     console.warn("Places details failed", res.status, await safeJson(res));
@@ -255,8 +274,8 @@ export async function geocodeText(
 
   const body = {
     textQuery: query,
-    languageCode: opts?.languageCode ?? "ru",
-    ...(opts?.regionCode ? { regionCode: opts.regionCode } : {}),
+    languageCode: opts?.languageCode ?? DEFAULT_PLACES_LANGUAGE_CODE,
+    regionCode: opts?.regionCode ?? DEFAULT_PLACES_REGION_CODE,
     maxResultCount: 1,
   };
 

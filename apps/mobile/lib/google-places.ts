@@ -39,6 +39,26 @@ function buildPlacesHeaders(mapsApiKey: string, fieldMask?: string) {
   return headers;
 }
 
+/** Build Place Details (New) URL — exported for unit tests. */
+export function buildPlaceDetailsUrl(
+  placeId: string,
+  opts?: {
+    languageCode?: string;
+    regionCode?: string;
+    fields?: string;
+  },
+): string {
+  const languageCode = opts?.languageCode ?? "uk";
+  const regionCode = opts?.regionCode ?? "UA";
+  const fields = opts?.fields ?? "formattedAddress,location";
+  const params = new URLSearchParams({
+    fields,
+    languageCode,
+    regionCode,
+  });
+  return `${PLACES_BASE_URL}/places/${encodeURIComponent(placeId)}?${params.toString()}`;
+}
+
 export async function autocompleteAddress(
   mapsApiKey: string,
   input: string,
@@ -83,16 +103,14 @@ export async function autocompleteAddress(
 export async function geocodePlace(
   mapsApiKey: string,
   placeId: string,
+  opts?: { languageCode?: string; regionCode?: string },
 ): Promise<GeocodedPlace | null> {
   if (!placeId || !mapsApiKey) return null;
 
-  const res = await fetch(
-    `${PLACES_BASE_URL}/places/${encodeURIComponent(placeId)}?fields=${encodeURIComponent("formattedAddress,location")}`,
-    {
-      method: "GET",
-      headers: buildPlacesHeaders(mapsApiKey),
-    },
-  );
+  const res = await fetch(buildPlaceDetailsUrl(placeId, opts), {
+    method: "GET",
+    headers: buildPlacesHeaders(mapsApiKey, "formattedAddress,location"),
+  });
 
   if (!res.ok) return null;
 

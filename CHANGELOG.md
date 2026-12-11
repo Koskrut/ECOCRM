@@ -4,7 +4,25 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.272**.)_
+_(планируемые изменения после **0.2.273**.)_
+
+## [0.2.273] — 2026-12-11
+
+### Summary
+
+Патч **0.2.273**: Google Places адреси українською (`languageCode=uk`) для web/mobile + опційний backfill латиниці в БД.
+
+### Changed
+
+- **Google Places адреси українською:** Place Details / autocomplete / searchText зберігають `languageCode=uk` (+ `regionCode=UA`). Нові візити/контакти/компанії/ліди більше не пишуть `Slavy Blvd…` латиницею.
+- **Backfill (опційно):** `npx ts-node scripts/backfill-address-language-uk.ts` (dry-run); `--apply` / `--limit=N` — оновлення Visit / Contact / Company / Lead / address rows через Details або reverse geocode `language=uk`.
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.273`**.
+- Нових Prisma-міграцій немає.
+- Mobile Places — нова EAS-збірка (web/backend у registry достатньо для CRM web).
+- Опційно після deploy: `cd apps/backend && npx ts-node scripts/backfill-address-language-uk.ts --apply` (потрібен Maps API key у env).
 
 ## [0.2.272] — 2026-12-10
 

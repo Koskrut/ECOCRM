@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v, for example 0.2.272"
+        description: "Release version without leading v, for example 0.2.273"
         required: true
         type: string
       channel:
