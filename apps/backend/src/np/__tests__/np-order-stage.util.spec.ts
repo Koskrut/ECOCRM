@@ -98,15 +98,45 @@ test("first TTN from NEW is AWAITING_PAYMENT or AWAITING_STOCK, never CONFIRMED"
   );
 });
 
-test("in transit, received, return and cancel still advance the stage", () => {
+test("NP does not change stage before warehouse confirm (READY_TO_SHIP)", () => {
   assert.equal(
     mapNpTrackingToLegacyStatus({ npCode: "4", npText: "Відправлення прямує до міста" }),
     "SHIPPED",
   );
+  for (const stage of ["NEW", "AWAITING_PAYMENT", "AWAITING_STOCK", "CONFIRMED"] as const) {
+    assert.equal(
+      resolveNpOrderStageUpdate({
+        currentStage: stage,
+        currentLegacy: stage === "NEW" ? "NEW" : "IN_WORK",
+        mappedLegacy: "SHIPPED",
+      }),
+      null,
+      `must not advance from ${stage}`,
+    );
+  }
   assert.equal(
     resolveNpOrderStageUpdate({
       currentStage: "AWAITING_STOCK",
       currentLegacy: "IN_WORK",
+      mappedLegacy: "CANCELED",
+    }),
+    null,
+  );
+  assert.equal(
+    resolveNpOrderStageUpdate({
+      currentStage: "CONFIRMED",
+      currentLegacy: "IN_WORK",
+      mappedLegacy: "CANCELED",
+    }),
+    null,
+  );
+});
+
+test("after warehouse confirm, in transit / received / return / cancel still advance", () => {
+  assert.equal(
+    resolveNpOrderStageUpdate({
+      currentStage: "READY_TO_SHIP",
+      currentLegacy: "READY_TO_SHIP",
       mappedLegacy: "SHIPPED",
     }),
     "SHIPPED",
@@ -156,8 +186,8 @@ test("in transit, received, return and cancel still advance the stage", () => {
   assert.equal(mapNpTrackingToLegacyStatus({ npCode: "2", npText: "Видалено" }), "CANCELED");
   assert.equal(
     resolveNpOrderStageUpdate({
-      currentStage: "AWAITING_STOCK",
-      currentLegacy: "IN_WORK",
+      currentStage: "READY_TO_SHIP",
+      currentLegacy: "READY_TO_SHIP",
       mappedLegacy: "CANCELED",
     }),
     "CANCELED",

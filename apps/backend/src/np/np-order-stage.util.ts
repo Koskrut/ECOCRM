@@ -1,8 +1,17 @@
 import type { OrderStage, OrderStatus } from "@prisma/client";
+import { isPastConfirmedStage } from "../orders/order-manager-stage-cap";
 import {
   legacyStatusToOrderStage,
   orderStageToLegacyStatus,
 } from "../orders/order-status-sync.mapper";
+
+/**
+ * NP may change orderStage only after warehouse assembly confirm (READY_TO_SHIP+).
+ * CONFIRMED / AWAITING_* / NEW stay manual until кладовщик confirms the pick.
+ */
+export function isNpOrderStageSyncAllowed(stage: OrderStage | string | null | undefined): boolean {
+  return isPastConfirmedStage(stage);
+}
 
 /**
  * First TTN on a NEW order. CONFIRMED stays manual (setOrderStage, after stock).
@@ -109,6 +118,7 @@ export function shouldAdvanceNpLegacyStatus(current: OrderStatus, next: OrderSta
 /**
  * Legacy status to apply to the order, or null when NP sync must not change orderStage.
  * Null means: do not write OrderStatusHistory. CONFIRMED is never returned.
+ * Pre–READY_TO_SHIP stages are never advanced by NP (warehouse confirm required).
  */
 export function resolveNpOrderStageUpdate(args: {
   currentStage: OrderStage | null;
@@ -117,6 +127,7 @@ export function resolveNpOrderStageUpdate(args: {
 }): OrderStatus | null {
   const mapped = args.mappedLegacy;
   if (!mapped || mapped === "IN_WORK") return null;
+  if (!isNpOrderStageSyncAllowed(args.currentStage)) return null;
   if (!shouldAdvanceNpLegacyStatus(args.currentLegacy, mapped)) return null;
 
   const nextStage = legacyStatusToOrderStage(mapped);

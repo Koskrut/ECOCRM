@@ -399,6 +399,30 @@ export class PackingListService {
     return this.get(created.id);
   }
 
+  /**
+   * Target list for Telegram `/pack`: the current-week packing request.
+   * Prefer APPROVED (already sent to warehouse) over a leftover/new DRAFT,
+   * so managers add into the live weekly request instead of spawning drafts.
+   */
+  async ensureWeeklyPackRequest() {
+    const cycleStart = packCycleStartUtc();
+    const approved = await this.prisma.packingList.findFirst({
+      where: { cycleStart, status: PackingListStatus.APPROVED },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    if (approved) return this.get(approved.id);
+
+    const draft = await this.prisma.packingList.findFirst({
+      where: { cycleStart, status: PackingListStatus.DRAFT },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    if (draft) return this.get(draft.id);
+
+    return this.ensureManualDraft();
+  }
+
   async propose(cycleStartIso?: string) {
     const settings = await this.settings.getSettings();
     const posted = await this.prisma.inventorySnapshot.findFirst({
@@ -779,13 +803,17 @@ export class PackingListService {
   }
 
   /**
-   * Add delta kits onto an existing DRAFT line (or create at delta).
+   * Add delta kits onto an existing open list line (or create at delta).
    * Used by Telegram manager packing requests («заявка ще N»).
+   * Works on DRAFT and APPROVED weekly requests.
    */
   async addKitQtyDelta(id: string, kitProductId: string, delta: number) {
     const list = await this.get(id);
-    if (list.status !== PackingListStatus.DRAFT) {
-      throw new BadRequestException("Only DRAFT packing lists can be edited");
+    if (
+      list.status !== PackingListStatus.DRAFT &&
+      list.status !== PackingListStatus.APPROVED
+    ) {
+      throw new BadRequestException("Only DRAFT or APPROVED packing lists can be edited");
     }
     const add = Math.max(0, Math.round(delta));
     if (add <= 0) throw new BadRequestException("qty must be positive");
@@ -794,11 +822,14 @@ export class PackingListService {
     return this.addOrSetKitQty(id, kitProductId, next);
   }
 
-  /** Add or raise a kit on the Friday draft from the kit board. */
+  /** Add or raise a kit on the open weekly packing request (DRAFT or APPROVED). */
   async addOrSetKitQty(id: string, kitProductId: string, qtyApproved: number) {
     const list = await this.get(id);
-    if (list.status !== PackingListStatus.DRAFT) {
-      throw new BadRequestException("Only DRAFT packing lists can be edited");
+    if (
+      list.status !== PackingListStatus.DRAFT &&
+      list.status !== PackingListStatus.APPROVED
+    ) {
+      throw new BadRequestException("Only DRAFT or APPROVED packing lists can be edited");
     }
     const kit = await this.prisma.product.findFirst({
       where: { id: kitProductId, kind: ProductKind.KIT, isActive: true },

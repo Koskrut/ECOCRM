@@ -922,8 +922,8 @@ export class TelegramManagerBotService {
     kitLabel?: string | null,
   ): Promise<void> {
     try {
-      const draft = await this.packingLists.ensureManualDraft();
-      const updated = await this.packingLists.addKitQtyDelta(draft.id, kitProductId, qty);
+      const weekly = await this.packingLists.ensureWeeklyPackRequest();
+      const updated = await this.packingLists.addKitQtyDelta(weekly.id, kitProductId, qty);
       const line = updated.lines.find((l) => l.kitProductId === kitProductId);
       const label =
         kitLabel?.trim() ||

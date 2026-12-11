@@ -4,7 +4,27 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.275**.)_
+_(планируемые изменения после **0.2.276**.)_
+
+## [0.2.276] — 2026-12-11
+
+### Summary
+
+Патч **0.2.276**: NP не рухає stage до підтвердження складом; COD на shared TTN лише на підтверджене замовлення; Telegram `/pack` пише в тижневу APPROVED заявку.
+
+### Fixed
+
+- **NP stage sync:** до `READY_TO_SHIP+` (підтвердження збірки комірником) статус з ТТН не змінює `orderStage` (CONFIRMED / NEW / AWAITING_* лишаються ручними).
+- **NP_COD + shared TTN:** коли кілька замовлень на один номер ТТН — COD лише на confirmed+ з боргом (не на pre-confirmed sibling / reuse).
+
+### Changed
+
+- **Telegram `/pack`:** `ensureWeeklyPackRequest` — додає qty у поточну APPROVED (або DRAFT) тижневу заявку замість нових DRAFT; `addKitQtyDelta` дозволений на APPROVED.
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.276`**.
+- Нових Prisma-міграцій немає.
 
 ## [0.2.275] — 2026-12-11
 

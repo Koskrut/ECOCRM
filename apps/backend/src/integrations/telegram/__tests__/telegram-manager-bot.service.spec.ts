@@ -68,7 +68,7 @@ const defaultPackBrief = {
 };
 
 const defaultPackingLists = {
-  ensureManualDraft: async () => ({
+  ensureWeeklyPackRequest: async () => ({
     id: "pl1",
     capacityUsed: 0,
     capacityLimit: 2000,
@@ -785,7 +785,7 @@ describe("TelegramManagerBotService", () => {
       { muteConversation: () => undefined } as never,
       {} as never,
       {
-        ensureManualDraft: async () => ({ id: "pl1" }),
+        ensureWeeklyPackRequest: async () => ({ id: "pl-week", status: "APPROVED" }),
         getKitPackBrief: async () => ({
           stockFinished: 12,
           canPackNow: 40,
@@ -797,7 +797,7 @@ describe("TelegramManagerBotService", () => {
         addKitQtyDelta: async (id: string, kitProductId: string, delta: number) => {
           deltaCalls.push({ id, kitProductId, delta });
           return {
-            id: "pl1",
+            id: "pl-week",
             capacityUsed: 15,
             capacityLimit: 2000,
             lines: [
@@ -822,6 +822,7 @@ describe("TelegramManagerBotService", () => {
       parsed({ text: "/pack 01-100 10", isCallback: false, callbackQueryId: null }),
     );
     assert.equal(handled, true);
+    assert.equal(deltaCalls[0]?.id, "pl-week");
     assert.equal(deltaCalls[0]?.kitProductId, "kit-1");
     assert.equal(deltaCalls[0]?.delta, 10);
     const ok = sent.find((s) => /\+10/i.test(s.text));
@@ -925,7 +926,7 @@ describe("TelegramManagerBotService", () => {
       { muteConversation: () => undefined } as never,
       {} as never,
       {
-        ensureManualDraft: async () => ({ id: "pl1" }),
+        ensureWeeklyPackRequest: async () => ({ id: "pl1" }),
         getKitPackBrief: async () => ({
           stockFinished: 3,
           canPackNow: 8,

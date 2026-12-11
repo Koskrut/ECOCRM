@@ -47,6 +47,7 @@ import {
   capCodByDebt,
   codAmountMismatchesDebtUah,
   isNpCodMoneyTransferStatusCode,
+  pickSharedTtnCodTargetOrderId,
 } from "./np-cod.util";
 
 function npSyncHistoryReason(status: Record<string, unknown>): string {
@@ -2129,6 +2130,31 @@ export class NpTtnService {
     return true;
   }
 
+  /** Distinct order ids that reference the same NP document number (via OrderTtn.orderId or shipment). */
+  private async findOrderIdsSharingTtn(documentNumber: string): Promise<string[]> {
+    const rows = await this.prisma.orderTtn.findMany({
+      where: {
+        carrier: "NOVA_POSHTA" as Carrier,
+        documentNumber,
+      },
+      select: {
+        orderId: true,
+        shipment: { select: { orderId: true } },
+      },
+    });
+    const ids = new Set<string>();
+    for (const row of rows) {
+      const oid = row.orderId ?? row.shipment?.orderId ?? null;
+      if (oid) ids.add(oid);
+    }
+    return Array.from(ids);
+  }
+
+  private isTtnSourceSnapshot(payloadSnapshot: unknown): boolean {
+    const snap = (payloadSnapshot ?? {}) as Record<string, unknown>;
+    return !snap.reusedFrom;
+  }
+
   /** Create an idempotent NP_COD payment from AfterpaymentOnGoodsCost when money is transferred. */
   private async tryRecordNpCodPayment(
     order: {
@@ -2138,6 +2164,7 @@ export class NpTtnService {
       clientId: string | null;
       contactId: string | null;
       companyId: string | null;
+      orderStage?: OrderStage | null;
       ttns: Array<{ id: string; documentNumber: string; payloadSnapshot: unknown }>;
     },
     status: Record<string, unknown>,
@@ -2151,8 +2178,52 @@ export class NpTtnService {
     });
     if (existing) return;
 
+    // Shared TTN: only the confirmed+ owner may receive COD (not a reused pre-confirmed sibling).
+    const siblingOrderIds = await this.findOrderIdsSharingTtn(ttn.documentNumber);
+    if (siblingOrderIds.length > 1) {
+      const [siblingOrders, siblingTtns] = await Promise.all([
+        this.prisma.order.findMany({
+          where: { id: { in: siblingOrderIds } },
+          select: { id: true, orderStage: true, debtAmount: true, createdAt: true },
+        }),
+        this.prisma.orderTtn.findMany({
+          where: {
+            carrier: "NOVA_POSHTA" as Carrier,
+            documentNumber: ttn.documentNumber,
+          },
+          select: {
+            orderId: true,
+            payloadSnapshot: true,
+            shipment: { select: { orderId: true } },
+          },
+        }),
+      ]);
+      const sourceByOrderId = new Map<string, boolean>();
+      for (const row of siblingTtns) {
+        const oid = row.orderId ?? row.shipment?.orderId ?? null;
+        if (!oid) continue;
+        const isSource = this.isTtnSourceSnapshot(row.payloadSnapshot);
+        // Prefer "is source" if any row for the order is original.
+        sourceByOrderId.set(oid, Boolean(sourceByOrderId.get(oid)) || isSource);
+      }
+      const targetId = pickSharedTtnCodTargetOrderId(
+        siblingOrders.map((o) => ({
+          id: o.id,
+          orderStage: o.orderStage,
+          debtAmount: o.debtAmount,
+          isTtnSource: sourceByOrderId.get(o.id) ?? false,
+          createdAt: o.createdAt,
+        })),
+      );
+      if (!targetId || targetId !== order.id) return;
+    }
+
     const snapshot = (ttn.payloadSnapshot ?? {}) as Record<string, unknown>;
-    const request = (snapshot.request ?? snapshot) as Record<string, unknown>;
+    // Original: { request, response }; reused: { reusedFrom, sourceSnapshot: { request, response } }.
+    const request = (snapshot.request ??
+      (snapshot.sourceSnapshot as Record<string, unknown> | null)?.request ??
+      snapshot.sourceSnapshot ??
+      snapshot) as Record<string, unknown>;
     const rawCod =
       request.AfterpaymentOnGoodsCost ??
       status.AfterpaymentOnGoodsCost ??
