@@ -58,6 +58,15 @@ function makeSessions(initial: { state?: string; payload?: AnyRec } = {}) {
 }
 
 
+const defaultPackBrief = {
+  stockFinished: 12,
+  canPackNow: 40,
+  alreadyInRequest: 5,
+  packingDueAt: new Date("2026-03-15T12:00:00.000Z"),
+  factoryWaitingQty: 100,
+  factoryWaitingDueAt: new Date("2026-03-20T12:00:00.000Z"),
+};
+
 const defaultPackingLists = {
   ensureManualDraft: async () => ({
     id: "pl1",
@@ -65,6 +74,7 @@ const defaultPackingLists = {
     capacityLimit: 2000,
     lines: [],
   }),
+  getKitPackBrief: async () => ({ ...defaultPackBrief }),
   addKitQtyDelta: async (_id: string, kitProductId: string, delta: number) => ({
     id: "pl1",
     capacityUsed: delta,
@@ -515,6 +525,111 @@ describe("TelegramManagerBotService", () => {
     assert.equal(calls[0]?.managerChatId, "mgr-chat");
   });
 
+  it("routes mgr:inv from staff group to private DM without group menuKeyboard", async () => {
+    const calls: Array<{ managerChatId?: string | null }> = [];
+    const sent: Array<{ chatId: string; text: string; options?: AnyRec }> = [];
+    const sessions = makeSessions();
+    const svc = new TelegramManagerBotService(
+      {
+        user: {
+          findFirst: async () => staffUser,
+          findUnique: async () => ({ telegramChatId: "mgr-dm" }),
+        },
+      } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      sessions as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {
+        sendDocument: async (
+          _orderId: string,
+          _kind: string,
+          _dest: string,
+          _actor: unknown,
+          overrides?: { managerChatId?: string | null },
+        ) => {
+          calls.push({ managerChatId: overrides?.managerChatId });
+          return { ok: true, dest: "me", kind: "invoice" };
+        },
+      } as never,
+      defaultPackingLists as never,
+      {
+        answerCallbackQuery: async () => undefined,
+        sendMessageToChat: async (chatId: string, text: string, options?: AnyRec) => {
+          sent.push({ chatId, text, options });
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    await svc.handleCallback(
+      parsed({
+        chatId: "-100555",
+        chatType: "supergroup",
+        text: "mgr:inv:o1",
+        callbackQueryId: "cb-inv-g",
+      }),
+    );
+
+    assert.equal(calls[0]?.managerChatId, "mgr-dm");
+    assert.ok(sent.every((s) => s.chatId === "mgr-dm"));
+    assert.ok(sent.some((s) => /Готую PDF/i.test(s.text)));
+    assert.ok(sent.some((s) => /Готово/i.test(s.text)));
+    assert.ok(
+      sent
+        .filter((s) => /Готово/i.test(s.text))
+        .every((s) => s.options?.menuKeyboard != null && !s.options?.removeKeyboard),
+    );
+    assert.ok(sent.every((s) => s.chatId !== "-100555"));
+  });
+
+  it("mgr:inv from group without private chat replies briefly without menuKeyboard", async () => {
+    const sent: Array<{ chatId: string; text: string; options?: AnyRec }> = [];
+    const docCalls: unknown[] = [];
+    const svc = new TelegramManagerBotService(
+      {
+        user: {
+          findFirst: async () => staffUser,
+          findUnique: async () => ({ telegramChatId: null }),
+        },
+      } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      makeSessions() as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {
+        sendDocument: async () => {
+          docCalls.push(1);
+          return { ok: true, dest: "me", kind: "invoice" };
+        },
+      } as never,
+      defaultPackingLists as never,
+      {
+        answerCallbackQuery: async () => undefined,
+        sendMessageToChat: async (chatId: string, text: string, options?: AnyRec) => {
+          sent.push({ chatId, text, options });
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    await svc.handleCallback(
+      parsed({
+        chatId: "-100555",
+        chatType: "supergroup",
+        text: "mgr:inv:o1",
+        callbackQueryId: "cb-inv-no-dm",
+      }),
+    );
+
+    assert.equal(docCalls.length, 0);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.chatId, "-100555");
+    assert.ok(/особисті/i.test(sent[0]?.text ?? ""));
+    assert.equal(sent[0]?.options?.menuKeyboard, undefined);
+    assert.equal(sent[0]?.options?.removeKeyboard, true);
+  });
+
   it("parsePackOneShot extracts sku/name and qty", () => {
     const svc = new TelegramManagerBotService(
       { user: { findFirst: async () => staffUser } } as never,
@@ -536,6 +651,8 @@ describe("TelegramManagerBotService", () => {
     });
     assert.equal(svc.parsePackOneShot("/pack only"), null);
     assert.equal(svc.parsePackOneShot("📦 Упаковка"), null);
+    assert.equal(svc.parsePackLookup("/pack 01-100"), "01-100");
+    assert.equal(svc.parsePackLookup("/pack 01-100 10"), null);
   });
 
   it("starts packing wizard from menu button in private chat", async () => {
@@ -588,6 +705,14 @@ describe("TelegramManagerBotService", () => {
       {} as never,
       {
         ensureManualDraft: async () => ({ id: "pl1" }),
+        getKitPackBrief: async () => ({
+          stockFinished: 12,
+          canPackNow: 40,
+          alreadyInRequest: 15,
+          packingDueAt: new Date("2026-03-15T12:00:00.000Z"),
+          factoryWaitingQty: 100,
+          factoryWaitingDueAt: new Date("2026-03-20T12:00:00.000Z"),
+        }),
         addKitQtyDelta: async (id: string, kitProductId: string, delta: number) => {
           deltaCalls.push({ id, kitProductId, delta });
           return {
@@ -618,8 +743,50 @@ describe("TelegramManagerBotService", () => {
     assert.equal(handled, true);
     assert.equal(deltaCalls[0]?.kitProductId, "kit-1");
     assert.equal(deltaCalls[0]?.delta, 10);
-    assert.ok(sent.some((s) => /\+10/i.test(s.text) && /15/.test(s.text)));
+    const ok = sent.find((s) => /\+10/i.test(s.text));
+    assert.ok(ok);
+    assert.match(ok!.text, /На складі \(готові\): 12/);
+    assert.match(ok!.text, /Можемо зібрати з деталей: 40/);
+    assert.match(ok!.text, /У заявці на упаковку: 15/);
+    assert.match(ok!.text, /Чекаємо з цеху: 100/);
     assert.equal(sessions.state, "idle");
+  });
+
+  it("/pack SKU without qty shows stock brief and asks qty", async () => {
+    const sent: Array<{ text: string; options?: AnyRec }> = [];
+    const sessions = makeSessions();
+    const svc = new TelegramManagerBotService(
+      {
+        user: { findFirst: async () => staffUser },
+        product: {
+          findMany: async () => [{ id: "kit-1", sku: "01-100", name: "Kit A" }],
+        },
+      } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      sessions as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {} as never,
+      defaultPackingLists as never,
+      {
+        sendMessageToChat: async (_chat: string, text: string, options?: AnyRec) => {
+          sent.push({ text, options });
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    const handled = await svc.tryHandleStaffText(
+      parsed({ text: "/pack 01-100", isCallback: false, callbackQueryId: null }),
+    );
+    assert.equal(handled, true);
+    assert.equal(sessions.state, "mgr_pack_qty");
+    assert.equal(sessions.payload.mgrPackKitId, "kit-1");
+    const msg = sent[0]?.text ?? "";
+    assert.match(msg, /На складі \(готові\): 12/);
+    assert.match(msg, /У заявці на упаковку: 5/);
+    assert.match(msg, /Чекаємо з цеху: 100/);
+    assert.match(msg, /Скільки одиниць додати/i);
   });
 
   it("rejects packing in group for unlinked users", async () => {
@@ -671,6 +838,14 @@ describe("TelegramManagerBotService", () => {
       {} as never,
       {
         ensureManualDraft: async () => ({ id: "pl1" }),
+        getKitPackBrief: async () => ({
+          stockFinished: 3,
+          canPackNow: 8,
+          alreadyInRequest: 5,
+          packingDueAt: null,
+          factoryWaitingQty: 0,
+          factoryWaitingDueAt: null,
+        }),
         addKitQtyDelta: async () => ({
           id: "pl1",
           capacityUsed: 5,

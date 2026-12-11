@@ -1,10 +1,15 @@
 import {
   BadRequestException,
+  forwardRef,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
   StreamableFile,
 } from "@nestjs/common";
 import {
+  FactoryOrderStatus,
   InventorySnapshotStatus,
   PackingListStatus,
   ProductKind,
@@ -12,6 +17,7 @@ import {
 import * as XLSX from "xlsx";
 import { PrismaService } from "../prisma/prisma.service";
 import { instantToKyivYmd, kyivDayBounds } from "../crm-timezone";
+import { TelegramService } from "../integrations/telegram/telegram.service";
 import { constrainsKitCapacity, displayBottleneckSku, isNonInventoriedPackagingSku } from "./bom-part.util";
 import { mixKitDemand, uncoveredKitDemand } from "./demand-mix.util";
 import { ForecastService } from "./forecast.service";
@@ -23,8 +29,25 @@ import { filterPackableProposedLines } from "./planning-packable-lines.util";
 import { assertFreshSnapshot, evaluateSnapshotFreshness } from "./snapshot-freshness.util";
 import { MrpConfigService } from "./mrp-config.service";
 import { DemandForecastService } from "./demand-forecast.service";
-import { computeCoverTarget, computeKitPositionPlan, abcRank, assignParetoClasses } from "./kit-portfolio.util";
+import {
+  computeCoverTarget,
+  computeKitPositionPlan,
+  abcRank,
+  assignParetoClasses,
+  openPackingListsWhere,
+  packingLineReservedQty,
+} from "./kit-portfolio.util";
 import type { ParetoClass } from "./kit-portfolio.util";
+
+/** Compact stock / packing / factory snapshot for Telegram `/pack`. */
+export type KitPackBrief = {
+  stockFinished: number;
+  canPackNow: number;
+  alreadyInRequest: number;
+  packingDueAt: Date | null;
+  factoryWaitingQty: number;
+  factoryWaitingDueAt: Date | null;
+};
 
 type BomPartLine = {
   componentProductId: string;
@@ -47,6 +70,8 @@ type PackLineDraft = {
 
 @Injectable()
 export class PackingListService {
+  private readonly logger = new Logger(PackingListService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: PlanningSettingsService,
@@ -54,6 +79,9 @@ export class PackingListService {
     private readonly calculations: PlanningCalculationService,
     private readonly mrpConfig: MrpConfigService,
     private readonly demandForecast: DemandForecastService,
+    @Optional()
+    @Inject(forwardRef(() => TelegramService))
+    private readonly telegram?: TelegramService,
   ) {}
 
   list(limit = 20) {
@@ -254,6 +282,92 @@ export class PackingListService {
    * Reuses DRAFT only — never reopens an APPROVED list already sent to warehouse.
    * If the week was approved, creates a fresh empty draft for the next request.
    */
+  /**
+   * Stock + open packing request + nearest factory wait for one kit.
+   * Used by Telegram `/pack` so managers see availability before/after adding qty.
+   */
+  async getKitPackBrief(kitProductId: string): Promise<KitPackBrief> {
+    const [stock, capacity, packingLists, bom] = await Promise.all([
+      this.calculations.getAvailability(kitProductId),
+      this.calculations.getKitCapacity(kitProductId),
+      this.prisma.packingList.findMany({
+        where: openPackingListsWhere(packCycleStartUtc()),
+        orderBy: { createdAt: "desc" },
+        select: {
+          status: true,
+          cycleEnd: true,
+          lines: {
+            where: { kitProductId },
+            select: { qtyApproved: true, qtyPacked: true, dueAt: true },
+          },
+        },
+      }),
+      this.prisma.kitBom.findFirst({
+        where: { kitProductId, isActive: true },
+        orderBy: [{ effectiveFrom: "desc" }, { revision: "desc" }],
+        select: { lines: { select: { componentProductId: true } } },
+      }),
+    ]);
+
+    let alreadyInRequest = 0;
+    let packingDueAt: Date | null = null;
+    for (const list of packingLists) {
+      for (const line of list.lines) {
+        const reserved = packingLineReservedQty({
+          status: list.status,
+          qtyApproved: line.qtyApproved,
+          qtyPacked: line.qtyPacked,
+        });
+        if (reserved <= 0) continue;
+        alreadyInRequest += reserved;
+        const due = (line.dueAt ?? list.cycleEnd ?? null) as Date | null;
+        if (due && (!packingDueAt || due.getTime() < packingDueAt.getTime())) {
+          packingDueAt = due;
+        }
+      }
+    }
+
+    const componentIds = bom?.lines.map((l) => l.componentProductId) ?? [];
+    let factoryWaitingQty = 0;
+    let factoryWaitingDueAt: Date | null = null;
+    if (componentIds.length > 0) {
+      const factoryOpenLines = await this.prisma.factoryOrderLine.findMany({
+        where: {
+          partProductId: { in: componentIds },
+          factoryOrder: {
+            status: {
+              in: [FactoryOrderStatus.DRAFT, FactoryOrderStatus.OPEN, FactoryOrderStatus.PARTIAL],
+            },
+          },
+        },
+        select: {
+          qtyOrdered: true,
+          qtyReceived: true,
+          dueAt: true,
+          factoryOrder: { select: { dueAt: true } },
+        },
+      });
+      for (const line of factoryOpenLines) {
+        const openQty = Math.max(0, line.qtyOrdered - line.qtyReceived);
+        if (openQty <= 0) continue;
+        factoryWaitingQty += openQty;
+        const due = line.dueAt ?? line.factoryOrder.dueAt;
+        if (due && (!factoryWaitingDueAt || due.getTime() < factoryWaitingDueAt.getTime())) {
+          factoryWaitingDueAt = due;
+        }
+      }
+    }
+
+    return {
+      stockFinished: stock.available,
+      canPackNow: capacity.maxBuildNow,
+      alreadyInRequest,
+      packingDueAt,
+      factoryWaitingQty,
+      factoryWaitingDueAt,
+    };
+  }
+
   async ensureManualDraft() {
     const cycleStart = packCycleStartUtc();
     const draft = await this.prisma.packingList.findFirst({
@@ -796,6 +910,7 @@ export class PackingListService {
   /**
    * Warehouse receipts against an approved packing request.
    * Partial saves stay APPROVED — only explicit markDone closes the list.
+   * qtyPacked may exceed qtyApproved (кладовщик can receive more than planned).
    */
   async updatePacked(
     id: string,
@@ -805,18 +920,60 @@ export class PackingListService {
     if (list.status !== PackingListStatus.APPROVED) {
       throw new BadRequestException("Can only record packed qty on approved packing lists");
     }
+
+    const changes: Array<{
+      sku: string;
+      name: string;
+      prev: number;
+      next: number;
+      plan: number;
+      delta: number;
+    }> = [];
+
     for (const line of lines) {
       const existing = list.lines.find((l) => l.kitProductId === line.kitProductId);
       if (!existing) continue;
+      const prev = Math.max(0, Math.floor(existing.qtyPacked ?? 0));
       const qtyPacked = Math.max(0, Math.round(line.qtyPacked));
-      // Do not allow packed qty above the approved plan for that line.
-      const capped = Math.min(qtyPacked, Math.max(0, existing.qtyApproved));
+      if (qtyPacked === prev) continue;
       await this.prisma.packingListLine.update({
         where: { id: existing.id },
-        data: { qtyPacked: capped },
+        data: { qtyPacked },
+      });
+      changes.push({
+        sku: existing.kitProduct?.sku ?? existing.kitProductId,
+        name: existing.kitProduct?.name ?? "",
+        prev,
+        next: qtyPacked,
+        plan: Math.max(0, Math.floor(existing.qtyApproved)),
+        delta: qtyPacked - prev,
       });
     }
-    return this.get(id);
+
+    const updated = await this.get(id);
+    const brought = changes.filter((c) => c.delta > 0);
+    if (brought.length > 0) {
+      void this.notifyStaffGroupPackingReceipt(brought).catch((err) => {
+        this.logger.warn(
+          `staff-group packing receipt notify failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    }
+    return updated;
+  }
+
+  /** Staff group: plain list «SKU - qty brought this save». */
+  private async notifyStaffGroupPackingReceipt(
+    brought: Array<{ sku: string; delta: number }>,
+  ): Promise<void> {
+    if (!this.telegram) return;
+    const staffGroupChatId = await this.telegram.getStaffGroupChatId();
+    if (!staffGroupChatId) return;
+
+    const text = ["Поповнення:", ...brought.map((c) => `${c.sku} - ${c.delta}`)].join("\n");
+    await this.telegram.sendMessageToChat(staffGroupChatId, text.slice(0, 4000), {
+      removeKeyboard: true,
+    });
   }
 
   async updateCycleEnd(id: string, cycleEndIso: string) {

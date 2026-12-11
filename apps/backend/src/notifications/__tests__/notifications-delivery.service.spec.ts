@@ -196,43 +196,74 @@ describe("NotificationsDeliveryService mobile opt-out", () => {
     assert.ok(flat.some((b) => b.callback_data === "mgr:way:order-77"));
   });
 
-  it("also posts once to the configured staff group", async () => {
-    const telegramCalls: AnyRec[] = [];
-    const prisma = {
-      userNotificationPreference: { findUnique: async () => null },
-      userPushDevice: { findMany: async () => [] },
-      user: {
-        findUnique: async () => ({ telegramChatId: "tg-mgr-1", fullName: "Mgr" }),
+  it("does not mirror CRM alerts into the packing-only staff group", async () => {
+    const cases = [
+      {
+        id: "n-order",
+        type: "CLIENT_ORDER_ACCEPTED",
+        title: "Нове замовлення",
+        body: "№121",
+        entityType: "ORDER",
+        entityId: "order-77",
       },
-      userNotification: { findFirst: async () => ({ id: "n-group" }) },
-    };
-    const settings = {
-      getStoreConfig: async () => ({ crmPayPageUrl: "https://crm.example.com" }),
-    };
-    const telegram = baseTelegram(telegramCalls, "-100999");
-    const svc = new NotificationsDeliveryService(
-      prisma as never,
-      { send: async () => [] } as never,
-      settings as never,
-      telegram as never,
-    );
+      {
+        id: "n-lead",
+        type: "NEW_LEAD",
+        title: "Новий лід",
+        body: "Тест",
+        entityType: "LEAD",
+        entityId: "lead-1",
+      },
+      {
+        id: "n-tg",
+        type: "TELEGRAM_MESSAGE",
+        title: "Telegram: Іван",
+        body: "Привіт",
+        entityType: "CONVERSATION",
+        entityId: "conv-42",
+      },
+    ] as const;
 
-    await svc.afterCreate({
-      id: "n-group",
-      userId: "u1",
-      type: "NEW_LEAD",
-      title: "Новий лід",
-      body: "Тест",
-      entityType: "LEAD",
-      entityId: "lead-1",
-      meta: null,
-      readAt: null,
-      createdAt: new Date(),
-    } as never);
+    for (const c of cases) {
+      const telegramCalls: AnyRec[] = [];
+      const prisma = {
+        userNotificationPreference: { findUnique: async () => null },
+        userPushDevice: { findMany: async () => [] },
+        user: {
+          findUnique: async () => ({ telegramChatId: "tg-mgr-1", fullName: "Mgr" }),
+        },
+        userNotification: { findFirst: async () => ({ id: c.id }) },
+      };
+      const settings = {
+        getStoreConfig: async () => ({ crmPayPageUrl: "https://crm.example.com" }),
+      };
+      const telegram = baseTelegram(telegramCalls, "-100999");
+      const svc = new NotificationsDeliveryService(
+        prisma as never,
+        { send: async () => [] } as never,
+        settings as never,
+        telegram as never,
+      );
 
-    const chats = telegramCalls.map((c) => c.chatId);
-    assert.ok(chats.includes("tg-mgr-1"));
-    assert.ok(chats.includes("-100999"));
+      await svc.afterCreate({
+        id: c.id,
+        userId: "u1",
+        type: c.type,
+        title: c.title,
+        body: c.body,
+        entityType: c.entityType,
+        entityId: c.entityId,
+        meta: null,
+        readAt: null,
+        createdAt: new Date(),
+      } as never);
+
+      assert.deepEqual(
+        telegramCalls.map((call) => call.chatId),
+        ["tg-mgr-1"],
+        `${c.type} must DM the manager but not the staff group`,
+      );
+    }
   });
 
   it("does not mirror DAILY_WORK_REPORT into the staff group", async () => {

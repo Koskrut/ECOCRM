@@ -13,8 +13,12 @@ import {
   getPhoneCandidatesForLookup,
   getPhoneNormalizedDigits,
 } from "../../common/phone.utils";
+import { instantToKyivYmd } from "../../crm-timezone";
 import { OrdersTelegramDocumentsService } from "../../orders/orders-telegram-documents.service";
-import { PackingListService } from "../../production-planning/packing-list.service";
+import {
+  PackingListService,
+  type KitPackBrief,
+} from "../../production-planning/packing-list.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { SettingsService } from "../../settings/settings.service";
 import {
@@ -99,6 +103,39 @@ export class TelegramManagerBotService {
 
   private isPrivateChat(parsed: ParsedInbound): boolean {
     return parsed.chatType === "private" || (!parsed.chatType && !parsed.chatId.startsWith("-"));
+  }
+
+  /** Groups/channels never get sticky reply keyboards (staff/client menus). */
+  private isGroupChatId(chatId: string): boolean {
+    return chatId.startsWith("-");
+  }
+
+  /**
+   * Reply-keyboard opts for a target chat. Non-private chats get remove_keyboard
+   * instead of STAFF_* / CLIENT_* menus (clears sticky menus left by old alerts).
+   */
+  private replyKeyboardOpts(
+    chatId: string,
+    keyboard: string[][],
+  ): { menuKeyboard?: string[][]; removeKeyboard?: boolean } {
+    if (this.isGroupChatId(chatId)) {
+      return { removeKeyboard: true };
+    }
+    return { menuKeyboard: keyboard };
+  }
+
+  /** Prefer the private DM when a mgr callback fires in a group. */
+  private async resolveManagerDmChatId(
+    parsed: ParsedInbound,
+    actor: AuthUser,
+  ): Promise<string | null> {
+    if (this.isPrivateChat(parsed)) return parsed.chatId;
+    const user = await this.prisma.user.findUnique({
+      where: { id: actor.id },
+      select: { telegramChatId: true },
+    });
+    const dm = user?.telegramChatId?.trim();
+    return dm || null;
   }
 
   /** Linked staff temporarily shopping as a client on this bot. */
@@ -304,7 +341,10 @@ export class TelegramManagerBotService {
     await this.sessions.set(parsed.userId, "idle", { staffShopMode: true });
     // Client commerce rows + «Меню» to return to staff tools.
     await this.telegram.sendMessageToChat(parsed.chatId, TELEGRAM_STAFF_SHOP_ON, {
-      menuKeyboard: [...CLIENT_MENU_KEYBOARD, [MENU_STAFF_HOME]],
+      ...this.replyKeyboardOpts(parsed.chatId, [
+        ...CLIENT_MENU_KEYBOARD,
+        [MENU_STAFF_HOME],
+      ]),
     });
   }
 
@@ -325,14 +365,14 @@ export class TelegramManagerBotService {
       body = TELEGRAM_STAFF_WELCOME;
     }
     await this.telegram.sendMessageToChat(chatId, body, {
-      menuKeyboard: STAFF_MENU_KEYBOARD,
+      ...this.replyKeyboardOpts(chatId, STAFF_MENU_KEYBOARD),
     });
   }
 
   private async startDocsPrompt(parsed: ParsedInbound): Promise<void> {
     await this.sessions.set(parsed.userId, "mgr_docs", {});
     await this.telegram.sendMessageToChat(parsed.chatId, TELEGRAM_STAFF_ASK_ORDER, {
-      menuKeyboard: STAFF_FLOW_KEYBOARD,
+      ...this.replyKeyboardOpts(parsed.chatId, STAFF_FLOW_KEYBOARD),
     });
   }
 
@@ -352,7 +392,7 @@ export class TelegramManagerBotService {
       await this.telegram.sendMessageToChat(
         parsed.chatId,
         `Замовлення «${q}» не знайдено. Спробуйте інший номер або «Скасувати».`,
-        { menuKeyboard: STAFF_FLOW_KEYBOARD },
+        this.replyKeyboardOpts(parsed.chatId, STAFF_FLOW_KEYBOARD),
       );
       return;
     }
@@ -399,6 +439,8 @@ export class TelegramManagerBotService {
     }
 
     const actor = this.toActor(user);
+    const groupSafe =
+      this.isPrivateChat(parsed) ? {} : ({ removeKeyboard: true } as const);
 
     try {
       if (action === "claim" && entityId) {
@@ -406,6 +448,7 @@ export class TelegramManagerBotService {
         await this.telegram.sendMessageToChat(
           parsed.chatId,
           "✅ Чат закріплено за вами. Відповідь — у CRM Inbox.",
+          groupSafe,
         );
         return true;
       }
@@ -414,6 +457,7 @@ export class TelegramManagerBotService {
         await this.telegram.sendMessageToChat(
           parsed.chatId,
           "🔕 Сповіщення по цьому чату вимкнено на 30 хвилин.",
+          groupSafe,
         );
         return true;
       }
@@ -422,6 +466,7 @@ export class TelegramManagerBotService {
         await this.telegram.sendMessageToChat(
           parsed.chatId,
           url ? `Відкрити в CRM:\n${url}` : "Відкрийте Inbox у CRM (веб).",
+          groupSafe,
         );
         return true;
       }
@@ -486,7 +531,8 @@ export class TelegramManagerBotService {
   }
 
   /**
-   * Packing wizard + one-shot `/pack SKU qty`. Returns true when the text belongs to packing.
+   * Packing wizard + one-shot `/pack SKU qty` + `/pack SKU` lookup.
+   * Returns true when the text belongs to packing.
    */
   private async handlePackingText(
     parsed: ParsedInbound,
@@ -498,6 +544,12 @@ export class TelegramManagerBotService {
     const oneShot = this.parsePackOneShot(text);
     if (oneShot) {
       await this.applyPackQty(parsed, oneShot.query, oneShot.qty);
+      return true;
+    }
+
+    const packLookup = this.parsePackLookup(text);
+    if (packLookup) {
+      await this.runPackKitSearch(parsed, packLookup);
       return true;
     }
 
@@ -528,7 +580,11 @@ export class TelegramManagerBotService {
       }
       const qty = Number.parseInt(text.replace(/\s+/g, ""), 10);
       if (!Number.isFinite(qty) || qty <= 0) {
-        await this.askPackQty(parsed, session.payload.mgrPackKitLabel ?? "комплект");
+        await this.askPackQty(
+          parsed,
+          session.payload.mgrPackKitLabel ?? "комплект",
+          session.payload.mgrPackKitId,
+        );
         return true;
       }
       const kitId = session.payload.mgrPackKitId;
@@ -559,6 +615,47 @@ export class TelegramManagerBotService {
     return { query, qty };
   }
 
+  /** `/pack SKU` / `/упаковка name` without trailing qty — look up kit + stock brief. */
+  parsePackLookup(text: string): string | null {
+    if (this.parsePackOneShot(text)) return null;
+    const match = text.trim().match(/^\/(?:pack|упаковка)(?:@\w+)?\s+(.+)$/i);
+    const query = match?.[1]?.trim() ?? "";
+    return query || null;
+  }
+
+  private formatUaShortDate(value: Date | string | null | undefined): string | null {
+    if (!value) return null;
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    const ymd = instantToKyivYmd(date);
+    const [, m, d] = ymd.split("-");
+    if (!m || !d) return null;
+    return `${d}.${m}`;
+  }
+
+  private formatKitPackBrief(brief: KitPackBrief): string {
+    const packingDue = this.formatUaShortDate(brief.packingDueAt);
+    const factoryDue = this.formatUaShortDate(brief.factoryWaitingDueAt);
+    const inRequest =
+      brief.alreadyInRequest > 0
+        ? packingDue
+          ? `У заявці на упаковку: ${brief.alreadyInRequest} · орієнтир ${packingDue}`
+          : `У заявці на упаковку: ${brief.alreadyInRequest}`
+        : "У заявці на упаковку: немає";
+    const factory =
+      brief.factoryWaitingQty > 0
+        ? factoryDue
+          ? `Чекаємо з цеху: ${brief.factoryWaitingQty} · орієнтир ${factoryDue}`
+          : `Чекаємо з цеху: ${brief.factoryWaitingQty}`
+        : "Чекаємо з цеху: немає";
+    return [
+      `На складі (готові): ${brief.stockFinished}`,
+      `Можемо зібрати з деталей: ${brief.canPackNow}`,
+      inRequest,
+      factory,
+    ].join("\n");
+  }
+
   private async startPackSearch(parsed: ParsedInbound): Promise<void> {
     await this.sessions.set(parsed.userId, "mgr_pack_search", {});
     await this.replyPackNav(parsed, TELEGRAM_STAFF_ASK_PACK, {
@@ -582,6 +679,16 @@ export class TelegramManagerBotService {
           ],
         },
       );
+      return;
+    }
+
+    if (hits.length === 1) {
+      const kit = hits[0]!;
+      await this.sessions.set(parsed.userId, "mgr_pack_qty", {
+        mgrPackKitId: kit.id,
+        mgrPackKitLabel: kit.label,
+      });
+      await this.askPackQty(parsed, kit.label, kit.id);
       return;
     }
 
@@ -609,7 +716,11 @@ export class TelegramManagerBotService {
     );
   }
 
-  private async askPackQty(parsed: ParsedInbound, kitLabel: string): Promise<void> {
+  private async askPackQty(
+    parsed: ParsedInbound,
+    kitLabel: string,
+    kitProductId?: string | null,
+  ): Promise<void> {
     const rows: TelegramInlineButton[][] = [
       PACK_QTY_PRESETS.map((q) => ({
         text: String(q),
@@ -620,9 +731,20 @@ export class TelegramManagerBotService {
         { text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" },
       ],
     ];
+    let statusBlock = "";
+    if (kitProductId) {
+      try {
+        const brief = await this.packingLists.getKitPackBrief(kitProductId);
+        statusBlock = `\n\n${this.formatKitPackBrief(brief)}`;
+      } catch (err) {
+        this.logger.warn(
+          `kit pack brief failed for ${kitProductId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
     await this.replyPackNav(
       parsed,
-      `${kitLabel}\n\n${TELEGRAM_STAFF_ASK_PACK_QTY}`,
+      `${kitLabel}${statusBlock}\n\n${TELEGRAM_STAFF_ASK_PACK_QTY}`,
       { inlineKeyboard: rows },
     );
   }
@@ -639,7 +761,9 @@ export class TelegramManagerBotService {
       if (this.isPrivateChat(parsed)) {
         await this.showStaffMenu(parsed.chatId, "Упаковку скасовано.", "short");
       } else {
-        await this.telegram.sendMessageToChat(parsed.chatId, "Упаковку скасовано.");
+        await this.telegram.sendMessageToChat(parsed.chatId, "Упаковку скасовано.", {
+          removeKeyboard: true,
+        });
       }
       return;
     }
@@ -704,7 +828,7 @@ export class TelegramManagerBotService {
         mgrPackKitId: hit.id,
         mgrPackKitLabel: hit.label,
       });
-      await this.askPackQty(parsed, hit.label);
+      await this.askPackQty(parsed, hit.label, hit.id);
       return;
     }
     if (sub === "qty") {
@@ -783,11 +907,21 @@ export class TelegramManagerBotService {
         (line
           ? `${line.kitProduct?.sku ?? ""} ${line.kitProduct?.name ?? ""}`.trim()
           : kitProductId);
-      const total = line?.qtyApproved ?? qty;
+      let statusBlock = "";
+      try {
+        const brief = await this.packingLists.getKitPackBrief(kitProductId);
+        statusBlock = `\n${this.formatKitPackBrief(brief)}`;
+      } catch (err) {
+        const total = line?.qtyApproved ?? qty;
+        statusBlock = `\nУ заявці зараз: ${total}`;
+        this.logger.warn(
+          `kit pack brief failed for ${kitProductId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
       await this.sessions.resetIdle(parsed.userId);
       await this.replyPackNav(
         parsed,
-        `✅ Додано +${qty} → ${label}\nУ заявці зараз: ${total}\nЗаповнення циклу: ${updated.capacityUsed}/${updated.capacityLimit}`,
+        `✅ Додано +${qty} → ${label}${statusBlock}\nЗаповнення циклу: ${updated.capacityUsed}/${updated.capacityLimit}`,
         {
           inlineKeyboard: [
             [
@@ -847,16 +981,17 @@ export class TelegramManagerBotService {
     options?: { inlineKeyboard?: TelegramInlineButton[][] },
   ): Promise<void> {
     const privateChat = this.isPrivateChat(parsed);
+    const keyboard =
+      (await this.sessions.get(parsed.userId)).state === "idle"
+        ? STAFF_MENU_KEYBOARD
+        : STAFF_FLOW_KEYBOARD;
     await this.telegram.sendMessageToChat(parsed.chatId, text, {
       inlineKeyboard: options?.inlineKeyboard,
       ...(privateChat
-        ? {
-            menuKeyboard:
-              (await this.sessions.get(parsed.userId)).state === "idle"
-                ? STAFF_MENU_KEYBOARD
-                : STAFF_FLOW_KEYBOARD,
-          }
-        : {}),
+        ? { menuKeyboard: keyboard }
+        : options?.inlineKeyboard?.length
+          ? {}
+          : { removeKeyboard: true }),
     });
   }
 
@@ -864,7 +999,7 @@ export class TelegramManagerBotService {
     void user;
     await this.sessions.set(parsed.userId, "mgr_search", {});
     await this.telegram.sendMessageToChat(parsed.chatId, TELEGRAM_STAFF_ASK_CLIENT, {
-      menuKeyboard: STAFF_FLOW_KEYBOARD,
+      ...this.replyKeyboardOpts(parsed.chatId, STAFF_FLOW_KEYBOARD),
     });
   }
 
@@ -878,7 +1013,7 @@ export class TelegramManagerBotService {
       await this.telegram.sendMessageToChat(
         parsed.chatId,
         `Нічого не знайдено за «${query}». Спробуйте інший запит або «Скасувати».`,
-        { menuKeyboard: STAFF_FLOW_KEYBOARD },
+        this.replyKeyboardOpts(parsed.chatId, STAFF_FLOW_KEYBOARD),
       );
       return;
     }
@@ -900,7 +1035,10 @@ export class TelegramManagerBotService {
     await this.telegram.sendMessageToChat(
       parsed.chatId,
       `Знайдено ${hits.length}. Оберіть клієнта або напишіть інший запит:`,
-      { inlineKeyboard: rows, menuKeyboard: STAFF_FLOW_KEYBOARD },
+      {
+        inlineKeyboard: rows,
+        ...this.replyKeyboardOpts(parsed.chatId, STAFF_FLOW_KEYBOARD),
+      },
     );
   }
 
@@ -1015,7 +1153,18 @@ export class TelegramManagerBotService {
     actor: AuthUser,
     dest: "me" | "client",
   ): Promise<void> {
-    const managerChatId = parsed.chatId;
+    // Alert buttons may still sit in the staff group; never put PDFs / staff menus there.
+    const managerChatId = await this.resolveManagerDmChatId(parsed, actor);
+    if (!managerChatId) {
+      await this.telegram.sendMessageToChat(
+        parsed.chatId,
+        "PDF у групу не надсилаю. Прив'яжіть Telegram у CRM (/link), щоб отримати документ у особисті.",
+        { removeKeyboard: true },
+      );
+      return;
+    }
+
+    const staffMenu = this.replyKeyboardOpts(managerChatId, STAFF_MENU_KEYBOARD);
     await this.telegram.sendMessageToChat(managerChatId, "Готую PDF…");
     const docKind = kind === "inv" ? "invoice" : "waybill";
     const label = kind === "inv" ? "Рахунок" : "Видаткова накладна (РН)";
@@ -1032,12 +1181,10 @@ export class TelegramManagerBotService {
         await this.telegram.sendMessageToChat(
           managerChatId,
           `✅ ${label} надіслано клієнту в Telegram.`,
-          { menuKeyboard: STAFF_MENU_KEYBOARD },
+          staffMenu,
         );
       } else {
-        await this.telegram.sendMessageToChat(managerChatId, "✅ Готово.", {
-          menuKeyboard: STAFF_MENU_KEYBOARD,
-        });
+        await this.telegram.sendMessageToChat(managerChatId, "✅ Готово.", staffMenu);
       }
     } catch (err) {
       if (dest === "client" && err instanceof BadRequestException) {
@@ -1048,9 +1195,7 @@ export class TelegramManagerBotService {
         await this.orderTelegramDocuments.sendDocument(orderId, docKind, "me", actor, {
           managerChatId,
         });
-        await this.telegram.sendMessageToChat(managerChatId, "✅ Надіслано вам.", {
-          menuKeyboard: STAFF_MENU_KEYBOARD,
-        });
+        await this.telegram.sendMessageToChat(managerChatId, "✅ Надіслано вам.", staffMenu);
         return;
       }
       throw err;

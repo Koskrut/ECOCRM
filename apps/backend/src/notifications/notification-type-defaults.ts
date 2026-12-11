@@ -37,10 +37,16 @@ const DEFAULT_TELEGRAM_TYPES = new Set<NotificationType>([
   "MORNING_BRIEF",
 ]);
 
-/** Personal digests must not mirror into the shared staff group. */
+/**
+ * Staff Telegram group is packing-only (`/pack`). Never mirror CRM alerts there;
+ * managers still get personal DMs via deliverTelegram when prefs allow.
+ */
 export const TELEGRAM_STAFF_GROUP_SKIP_TYPES = new Set<NotificationType>([
   "DAILY_WORK_REPORT",
   "MORNING_BRIEF",
+  "TELEGRAM_MESSAGE",
+  "NEW_LEAD",
+  "CLIENT_ORDER_ACCEPTED",
 ]);
 
 export function defaultChannelsForType(type: NotificationType): {

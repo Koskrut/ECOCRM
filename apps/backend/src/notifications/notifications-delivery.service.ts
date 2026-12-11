@@ -66,9 +66,9 @@ export class NotificationsDeliveryService {
   }
 
   /**
-   * Mirror CRM Telegram alerts into the configured internal staff group once per
-   * notification burst (first UserNotification row wins). Skips alerts that
-   * originated from that same group to avoid loops.
+   * Staff group = packing only. CRM alert types live in TELEGRAM_STAFF_GROUP_SKIP_TYPES;
+   * this path must not become a second alert channel into the pack group.
+   * Skips alerts that originated from that same group to avoid loops.
    */
   private async deliverTelegramStaffGroup(notification: UserNotification): Promise<void> {
     if (TELEGRAM_STAFF_GROUP_SKIP_TYPES.has(notification.type)) return;

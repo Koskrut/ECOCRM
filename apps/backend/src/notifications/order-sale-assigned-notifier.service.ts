@@ -142,7 +142,7 @@ export class OrderSaleAssignedNotifierService {
 
   /**
    * Store checkout (website or Telegram shop) already has an owner.
-   * Ping that manager in the bot; staff-group mirror happens in delivery.
+   * Ping that manager in the bot (personal DM only; staff group is packing-only).
    */
   async notifyStoreCheckout(params: {
     orderId: string;

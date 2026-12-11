@@ -34,6 +34,7 @@ import { PlanningProductParamsService } from "./planning-product-params.service"
     SystemModule,
     // Notifications → Telegram → ProductionPlanning; eager import is undefined in that cycle.
     forwardRef(() => require("../notifications/notifications.module").NotificationsModule),
+    forwardRef(() => require("../integrations/telegram/telegram.module").TelegramModule),
     SettingsServiceModule,
     forwardRef(() => require("../integrations/office-tools/office-tools.module").OfficeToolsModule),
   ],

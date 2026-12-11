@@ -54,7 +54,7 @@ export const en = {
   },
   warehousePacking: {
     title: "Packing requests",
-    hint: "Approved packing lists. Enter how many kits you packed and save — mark received.",
+    hint: "Approved packing lists. Enter how many kits you packed and save — mark received. You may enter more than the planned qty.",
     empty: "No approved packing requests",
     loadError: "Could not load packing requests",
     saveError: "Could not save packed quantities",
