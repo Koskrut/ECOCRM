@@ -68,7 +68,7 @@ describe("PackingListService.updatePacked", () => {
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(telegramCalls.length, 1);
     assert.equal(telegramCalls[0]?.chatId, "-100999");
-    assert.equal(telegramCalls[0]?.text, "Поповнення:\n01-100 - 14");
+    assert.equal(telegramCalls[0]?.text, "Пакування\nПоповнення:\n01-100 - 14");
     assert.equal(telegramCalls[0]?.options?.removeKeyboard, true);
   });
 

@@ -308,7 +308,7 @@ describe("TelegramManagerBotService", () => {
     assert.equal(buttons[0]?.callback_data, "mgr:c:0");
   });
 
-  it("idle free text gets a short ack, not the full welcome", async () => {
+  it("idle free text is ignored so ordinary chat is not hijacked", async () => {
     const sent: Array<{ text: string; options?: AnyRec }> = [];
     const svc = new TelegramManagerBotService(
       { user: { findFirst: async () => staffUser } } as never,
@@ -326,12 +326,93 @@ describe("TelegramManagerBotService", () => {
       } as never,
     );
 
-    await svc.tryHandleStaffText(
+    const handled = await svc.tryHandleStaffText(
       parsed({ text: "привіт", isCallback: false, callbackQueryId: null }),
     );
-    assert.equal(sent.length, 1);
-    assert.ok(/Вітаю.*Оберіть дію/i.test(sent[0]!.text));
-    assert.ok(!/Клієнт — пошук/i.test(sent[0]!.text));
+    assert.equal(handled, false);
+    assert.equal(sent.length, 0);
+  });
+
+  it("group /pack does not stick a free-text search session", async () => {
+    const sent: Array<{ text: string }> = [];
+    const sessions = makeSessions();
+    const svc = new TelegramManagerBotService(
+      { user: { findFirst: async () => staffUser } } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      sessions as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {} as never,
+      defaultPackingLists as never,
+      {
+        sendMessageToChat: async (_chat: string, text: string) => {
+          sent.push({ text });
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    const started = await svc.tryHandleStaffPackingInGroup(
+      parsed({
+        chatId: "-100555",
+        chatType: "supergroup",
+        text: "/pack",
+        isCallback: false,
+        callbackQueryId: null,
+      }),
+    );
+    assert.equal(started, true);
+    assert.equal(sessions.state, "idle");
+    assert.ok(sent.some((s) => /\/pack SKU/i.test(s.text)));
+
+    sent.length = 0;
+    const chatter = await svc.tryHandleStaffPackingInGroup(
+      parsed({
+        chatId: "-100555",
+        chatType: "supergroup",
+        text: "привіт усім",
+        isCallback: false,
+        callbackQueryId: null,
+      }),
+    );
+    assert.equal(chatter, false);
+    assert.equal(sent.length, 0);
+  });
+
+  it("group pack qty prompt ignores non-numeric chat and clears session", async () => {
+    const sent: Array<{ text: string }> = [];
+    const sessions = makeSessions({
+      state: "mgr_pack_qty",
+      payload: { mgrPackKitId: "kit-1", mgrPackKitLabel: "01-100 · Kit A" },
+    });
+    const svc = new TelegramManagerBotService(
+      { user: { findFirst: async () => staffUser } } as never,
+      { getStoreConfig: async () => ({}) } as never,
+      sessions as never,
+      { assign: async () => ({}) } as never,
+      { muteConversation: () => undefined } as never,
+      {} as never,
+      defaultPackingLists as never,
+      {
+        sendMessageToChat: async (_chat: string, text: string) => {
+          sent.push({ text });
+          return { messageId: 1 };
+        },
+      } as never,
+    );
+
+    const handled = await svc.tryHandleStaffPackingInGroup(
+      parsed({
+        chatId: "-100555",
+        chatType: "supergroup",
+        text: "ок, дякую",
+        isCallback: false,
+        callbackQueryId: null,
+      }),
+    );
+    assert.equal(handled, false);
+    assert.equal(sessions.state, "idle");
+    assert.equal(sent.length, 0);
   });
 
   it("Магазин enters staff shop mode and Меню leaves it", async () => {
@@ -746,9 +827,9 @@ describe("TelegramManagerBotService", () => {
     const ok = sent.find((s) => /\+10/i.test(s.text));
     assert.ok(ok);
     assert.match(ok!.text, /На складі \(готові\): 12/);
-    assert.match(ok!.text, /Можемо зібрати з деталей: 40/);
     assert.match(ok!.text, /У заявці на упаковку: 15/);
-    assert.match(ok!.text, /Чекаємо з цеху: 100/);
+    assert.doesNotMatch(ok!.text, /Можемо зібрати з деталей/);
+    assert.doesNotMatch(ok!.text, /Чекаємо з цеху/);
     assert.equal(sessions.state, "idle");
   });
 
@@ -785,8 +866,15 @@ describe("TelegramManagerBotService", () => {
     const msg = sent[0]?.text ?? "";
     assert.match(msg, /На складі \(готові\): 12/);
     assert.match(msg, /У заявці на упаковку: 5/);
-    assert.match(msg, /Чекаємо з цеху: 100/);
+    assert.doesNotMatch(msg, /Можемо зібрати з деталей/);
+    assert.doesNotMatch(msg, /Чекаємо з цеху/);
     assert.match(msg, /Скільки одиниць додати/i);
+    assert.ok(
+      JSON.stringify(sent[0]?.options?.inlineKeyboard ?? []).includes('"30"'),
+    );
+    assert.ok(
+      JSON.stringify(sent[0]?.options?.inlineKeyboard ?? []).includes('"150"'),
+    );
   });
 
   it("rejects packing in group for unlinked users", async () => {

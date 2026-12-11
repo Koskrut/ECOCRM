@@ -35,6 +35,7 @@ import {
   TELEGRAM_STAFF_ASK_CLIENT,
   TELEGRAM_STAFF_ASK_ORDER,
   TELEGRAM_STAFF_ASK_PACK,
+  TELEGRAM_STAFF_ASK_PACK_GROUP,
   TELEGRAM_STAFF_ASK_PACK_QTY,
   TELEGRAM_STAFF_SHOP_ON,
   TELEGRAM_STAFF_SHORT,
@@ -52,7 +53,7 @@ import type { ParsedInbound, TelegramInlineButton } from "./telegram.types";
 const CONTACT_HIT_LIMIT = 8;
 const ORDER_HIT_LIMIT = 10;
 const PACK_KIT_HIT_LIMIT = 8;
-const PACK_QTY_PRESETS = [1, 5, 10, 20] as const;
+const PACK_QTY_PRESETS = [30, 50, 100, 150] as const;
 
 /**
  * Lightweight staff actions on the shared client bot.
@@ -290,13 +291,8 @@ export class TelegramManagerBotService {
       return true;
     }
 
-    // Idle free text: short ack, not the full welcome dump.
-    await this.showStaffMenu(
-      parsed.chatId,
-      `Вітаю, ${user.fullName}! ${TELEGRAM_STAFF_SHORT}`,
-      "short",
-    );
-    return true;
+    // Idle free text: do not hijack ordinary chat — staff use menu buttons / commands.
+    return false;
   }
 
   /**
@@ -325,7 +321,7 @@ export class TelegramManagerBotService {
       return false;
     }
 
-    return this.handlePackingText(parsed, user, text);
+    return this.handlePackingText(parsed, user, text, { group: true });
   }
 
   /** After /link — show the persistent staff reply keyboard. */
@@ -533,13 +529,16 @@ export class TelegramManagerBotService {
   /**
    * Packing wizard + one-shot `/pack SKU qty` + `/pack SKU` lookup.
    * Returns true when the text belongs to packing.
+   * In groups, never keep a sticky free-text wizard — only /pack… and qty digits/buttons.
    */
   private async handlePackingText(
     parsed: ParsedInbound,
     user: AuthUser,
     text: string,
+    opts?: { group?: boolean },
   ): Promise<boolean> {
     void user;
+    const group = Boolean(opts?.group);
     const session = await this.sessions.get(parsed.userId);
     const oneShot = this.parsePackOneShot(text);
     if (oneShot) {
@@ -554,11 +553,26 @@ export class TelegramManagerBotService {
     }
 
     if (this.isPackCommand(text) || text === MENU_STAFF_PACK) {
+      if (group) {
+        // Do not enter mgr_pack_search in groups — free chat would be treated as SKU search.
+        await this.sessions.resetIdle(parsed.userId);
+        await this.replyPackNav(parsed, TELEGRAM_STAFF_ASK_PACK_GROUP, {
+          inlineKeyboard: [
+            [{ text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" }],
+          ],
+        });
+        return true;
+      }
       await this.startPackSearch(parsed);
       return true;
     }
 
     if (session.state === "mgr_pack_search") {
+      if (group) {
+        // Leftover private/wizard state must not hijack group chat.
+        await this.sessions.resetIdle(parsed.userId);
+        return false;
+      }
       if (this.isStaffMenuButton(text) && text !== MENU_STAFF_PACK) {
         await this.replyPackNav(
           parsed,
@@ -572,6 +586,10 @@ export class TelegramManagerBotService {
 
     if (session.state === "mgr_pack_qty") {
       if (this.isStaffMenuButton(text) && text !== MENU_STAFF_PACK) {
+        if (group) {
+          await this.sessions.resetIdle(parsed.userId);
+          return false;
+        }
         await this.replyPackNav(
           parsed,
           "Введіть кількість або оберіть кнопку / «Скасувати».",
@@ -580,15 +598,23 @@ export class TelegramManagerBotService {
       }
       const qty = Number.parseInt(text.replace(/\s+/g, ""), 10);
       if (!Number.isFinite(qty) || qty <= 0) {
-        await this.askPackQty(
-          parsed,
-          session.payload.mgrPackKitLabel ?? "комплект",
-          session.payload.mgrPackKitId,
-        );
+        // Ordinary chat ends the qty prompt instead of looping forever.
+        await this.sessions.resetIdle(parsed.userId);
+        if (group) return false;
+        await this.replyPackNav(parsed, "Упаковку скасовано.");
         return true;
       }
       const kitId = session.payload.mgrPackKitId;
       if (!kitId) {
+        if (group) {
+          await this.sessions.resetIdle(parsed.userId);
+          await this.replyPackNav(parsed, TELEGRAM_STAFF_ASK_PACK_GROUP, {
+            inlineKeyboard: [
+              [{ text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" }],
+            ],
+          });
+          return true;
+        }
         await this.startPackSearch(parsed);
         return true;
       }
@@ -635,25 +661,13 @@ export class TelegramManagerBotService {
 
   private formatKitPackBrief(brief: KitPackBrief): string {
     const packingDue = this.formatUaShortDate(brief.packingDueAt);
-    const factoryDue = this.formatUaShortDate(brief.factoryWaitingDueAt);
     const inRequest =
       brief.alreadyInRequest > 0
         ? packingDue
           ? `У заявці на упаковку: ${brief.alreadyInRequest} · орієнтир ${packingDue}`
           : `У заявці на упаковку: ${brief.alreadyInRequest}`
         : "У заявці на упаковку: немає";
-    const factory =
-      brief.factoryWaitingQty > 0
-        ? factoryDue
-          ? `Чекаємо з цеху: ${brief.factoryWaitingQty} · орієнтир ${factoryDue}`
-          : `Чекаємо з цеху: ${brief.factoryWaitingQty}`
-        : "Чекаємо з цеху: немає";
-    return [
-      `На складі (готові): ${brief.stockFinished}`,
-      `Можемо зібрати з деталей: ${brief.canPackNow}`,
-      inRequest,
-      factory,
-    ].join("\n");
+    return [`На складі (готові): ${brief.stockFinished}`, inRequest].join("\n");
   }
 
   private async startPackSearch(parsed: ParsedInbound): Promise<void> {
@@ -768,6 +782,15 @@ export class TelegramManagerBotService {
       return;
     }
     if (sub === "again" || sub === "start") {
+      if (!this.isPrivateChat(parsed)) {
+        await this.sessions.resetIdle(parsed.userId);
+        await this.replyPackNav(parsed, TELEGRAM_STAFF_ASK_PACK_GROUP, {
+          inlineKeyboard: [
+            [{ text: "✖️ Скасувати", callback_data: "mgr:pack:cancel" }],
+          ],
+        });
+        return;
+      }
       await this.startPackSearch(parsed);
       return;
     }

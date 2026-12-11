@@ -47,6 +47,10 @@ export const TELEGRAM_STAFF_WELCOME =
 export const TELEGRAM_STAFF_ASK_PACK =
   "Заявка на упаковку.\nНапишіть SKU або назву комплекту (або /pack SKU qty):";
 
+/** Group chat: no sticky free-text wizard — only explicit /pack commands. */
+export const TELEGRAM_STAFF_ASK_PACK_GROUP =
+  "Заявка на упаковку.\nНапишіть /pack SKU або /pack SKU qty (наприклад /pack 01-100 50).";
+
 export const TELEGRAM_STAFF_ASK_PACK_QTY =
   "Скільки одиниць додати до заявки? Оберіть кнопку або напишіть число:";
 

@@ -414,6 +414,22 @@ export class ProductionPlanningController {
     return this.packingLists.getCurrentCycleList();
   }
 
+  /** Flat APPROVED/DONE lines sorted by SKU — warehouse receive UI. Before :id route. */
+  @Get("packing-lists/open-lines")
+  @Roles(UserRole.ADMIN, UserRole.LEAD, UserRole.WAREHOUSE)
+  listOpenPackingLines() {
+    return this.packingLists.listOpenLines();
+  }
+
+  /** Receive by kit SKU across APPROVED lists (delta). Before :id route. */
+  @Post("packing-lists/receive-by-sku")
+  @Roles(UserRole.ADMIN, UserRole.LEAD, UserRole.WAREHOUSE)
+  receivePackingBySku(@Body() body: { sku?: string; qty?: number }) {
+    if (!body?.sku?.trim()) throw new BadRequestException("sku is required");
+    if (body.qty == null) throw new BadRequestException("qty is required");
+    return this.packingLists.receiveBySku(body.sku, body.qty);
+  }
+
   @Get("packing-lists/:id")
   getPackingList(@Param("id") id: string) {
     return this.packingLists.get(id);

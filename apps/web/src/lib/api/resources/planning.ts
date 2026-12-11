@@ -525,6 +525,32 @@ export type PackingList = {
   snapshot?: { id: string; postedAt: string | null } | null;
 };
 
+/** Flat packing line across APPROVED/DONE lists (warehouse receive UI). */
+export type PackingOpenLine = {
+  id: string;
+  packingListId: string;
+  kitProductId: string;
+  qtyApproved: number;
+  qtyPacked: number;
+  dueAt?: string | null;
+  kitProduct: { id: string; sku: string; name: string; kind?: string };
+  listStatus: "APPROVED" | "DONE";
+  cycleStart: string;
+  cycleEnd: string;
+};
+
+export type PackingReceiveBySkuResult = {
+  sku: string;
+  name: string;
+  kitProductId: string;
+  qty: number;
+  packingListId: string;
+  lineId: string;
+  qtyApproved: number;
+  qtyPacked: number;
+  created: boolean;
+};
+
 export type FactoryRecommendation = {
   partProductId: string;
   sku: string;
@@ -1138,6 +1164,17 @@ export const planningApi = {
   /** Current Friday-cycle open packing list, or null. */
   getCurrentPackingList: async (): Promise<PackingList | null> => {
     const res = await apiHttp.get<PackingList | null>("/planning/packing-lists/current");
+    return res.data;
+  },
+  listOpenPackingLines: async (): Promise<PackingOpenLine[]> => {
+    const res = await apiHttp.get<PackingOpenLine[]>("/planning/packing-lists/open-lines");
+    return res.data;
+  },
+  receivePackingBySku: async (sku: string, qty: number): Promise<PackingReceiveBySkuResult> => {
+    const res = await apiHttp.post<PackingReceiveBySkuResult>(
+      "/planning/packing-lists/receive-by-sku",
+      { sku, qty },
+    );
     return res.data;
   },
   /** Current-cycle draft for incremental adds (empty if none). Does not run full week propose. */

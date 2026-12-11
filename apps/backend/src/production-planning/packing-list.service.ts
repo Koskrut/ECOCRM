@@ -970,10 +970,201 @@ export class PackingListService {
     const staffGroupChatId = await this.telegram.getStaffGroupChatId();
     if (!staffGroupChatId) return;
 
-    const text = ["Поповнення:", ...brought.map((c) => `${c.sku} - ${c.delta}`)].join("\n");
+    const text = [
+      "Пакування",
+      "Поповнення:",
+      ...brought.map((c) => `${c.sku} - ${c.delta}`),
+    ].join("\n");
     await this.telegram.sendMessageToChat(staffGroupChatId, text.slice(0, 4000), {
       removeKeyboard: true,
     });
+  }
+
+  /**
+   * Flat lines from APPROVED (+ DONE read-only) packing lists, sorted by SKU.
+   * Used by warehouse receive-by-article UI.
+   */
+  async listOpenLines() {
+    const lists = await this.prisma.packingList.findMany({
+      where: { status: { in: [PackingListStatus.APPROVED, PackingListStatus.DONE] } },
+      orderBy: [{ cycleStart: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        cycleStart: true,
+        cycleEnd: true,
+        status: true,
+        lines: {
+          select: {
+            id: true,
+            kitProductId: true,
+            qtyApproved: true,
+            qtyPacked: true,
+            dueAt: true,
+            kitProduct: { select: { id: true, sku: true, name: true, kind: true } },
+          },
+        },
+      },
+    });
+
+    const flat = lists.flatMap((list) =>
+      list.lines.map((line) => ({
+        id: line.id,
+        packingListId: list.id,
+        kitProductId: line.kitProductId,
+        qtyApproved: line.qtyApproved,
+        qtyPacked: line.qtyPacked,
+        dueAt: line.dueAt,
+        kitProduct: line.kitProduct,
+        listStatus: list.status,
+        cycleStart: list.cycleStart,
+        cycleEnd: list.cycleEnd,
+      })),
+    );
+
+    flat.sort((a, b) => {
+      const skuCmp = a.kitProduct.sku.localeCompare(b.kitProduct.sku, "uk", {
+        sensitivity: "base",
+        numeric: true,
+      });
+      if (skuCmp !== 0) return skuCmp;
+      const cycleCmp = a.cycleStart.getTime() - b.cycleStart.getTime();
+      if (cycleCmp !== 0) return cycleCmp;
+      return a.id.localeCompare(b.id);
+    });
+    return flat;
+  }
+
+  /**
+   * Warehouse: receive a positive delta by kit SKU.
+   * Routing: oldest APPROVED line with qtyPacked < qtyApproved; else newest APPROVED line;
+   * if no line — create on current-cycle APPROVED (else newest APPROVED) with plan 0.
+   */
+  async receiveBySku(skuRaw: string, qtyRaw: number) {
+    const sku = skuRaw.trim();
+    const qty = Math.max(0, Math.round(Number(qtyRaw)));
+    if (!sku) throw new BadRequestException("sku is required");
+    if (qty <= 0) throw new BadRequestException("qty must be positive");
+
+    const kit = await this.prisma.product.findFirst({
+      where: { kind: ProductKind.KIT, isActive: true, sku: { equals: sku, mode: "insensitive" } },
+      select: { id: true, sku: true, name: true },
+    });
+    if (!kit) throw new NotFoundException(`Kit «${sku}» not found`);
+
+    const approvedLists = await this.prisma.packingList.findMany({
+      where: { status: PackingListStatus.APPROVED },
+      orderBy: [{ cycleStart: "asc" }, { createdAt: "asc" }],
+      select: {
+        id: true,
+        cycleStart: true,
+        cycleEnd: true,
+        createdAt: true,
+        lines: {
+          where: { kitProductId: kit.id },
+          select: {
+            id: true,
+            qtyApproved: true,
+            qtyPacked: true,
+          },
+        },
+      },
+    });
+
+    const candidates = approvedLists.flatMap((list) =>
+      list.lines.map((line) => ({ list, line })),
+    );
+
+    let packingListId: string;
+    let lineId: string;
+    let qtyApproved: number;
+    let qtyPacked: number;
+    let created = false;
+
+    if (candidates.length > 0) {
+      const underfilled = candidates.find(
+        (c) => Math.floor(c.line.qtyPacked) < Math.floor(c.line.qtyApproved),
+      );
+      const target = underfilled ?? candidates[candidates.length - 1]!;
+      packingListId = target.list.id;
+      lineId = target.line.id;
+      qtyApproved = target.line.qtyApproved;
+      const prev = Math.max(0, Math.floor(target.line.qtyPacked));
+      qtyPacked = prev + qty;
+      await this.prisma.packingListLine.update({
+        where: { id: lineId },
+        data: { qtyPacked },
+      });
+    } else {
+      packingListId = await this.resolveApprovedListForNewSku();
+      const list = await this.prisma.packingList.findUniqueOrThrow({
+        where: { id: packingListId },
+        select: { id: true, cycleEnd: true },
+      });
+      const [stock, capacity, demand] = await Promise.all([
+        this.calculations.getAvailability(kit.id),
+        this.calculations.getKitCapacity(kit.id),
+        this.calculations.getDemandByProduct(),
+      ]);
+      const hardNeed = demand.get(kit.id)?.hard ?? 0;
+      const createdLine = await this.prisma.packingListLine.create({
+        data: {
+          packingListId: list.id,
+          kitProductId: kit.id,
+          qtySuggested: 0,
+          qtyApproved: 0,
+          qtyPacked: qty,
+          maxFromParts: capacity.maxBuildNow,
+          priority: hardNeed > stock.available ? 0 : 1,
+          hardNeed,
+          forecastNeed: 0,
+          stockKits: stock.available,
+          dueAt: list.cycleEnd,
+        },
+        select: { id: true, qtyApproved: true, qtyPacked: true },
+      });
+      lineId = createdLine.id;
+      qtyApproved = createdLine.qtyApproved;
+      qtyPacked = createdLine.qtyPacked;
+      created = true;
+    }
+
+    void this.notifyStaffGroupPackingReceipt([{ sku: kit.sku, delta: qty }]).catch((err) => {
+      this.logger.warn(
+        `staff-group packing receipt notify failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+
+    return {
+      sku: kit.sku,
+      name: kit.name,
+      kitProductId: kit.id,
+      qty,
+      packingListId,
+      lineId,
+      qtyApproved,
+      qtyPacked,
+      created,
+    };
+  }
+
+  /** Current-cycle APPROVED, else newest APPROVED across cycles. */
+  private async resolveApprovedListForNewSku(): Promise<string> {
+    const cycleStart = packCycleStartUtc();
+    const current = await this.prisma.packingList.findFirst({
+      where: { cycleStart, status: PackingListStatus.APPROVED },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    if (current) return current.id;
+    const newest = await this.prisma.packingList.findFirst({
+      where: { status: PackingListStatus.APPROVED },
+      orderBy: [{ cycleStart: "desc" }, { createdAt: "desc" }],
+      select: { id: true },
+    });
+    if (!newest) {
+      throw new BadRequestException("Немає затвердженої заявки на упаковку для приходу");
+    }
+    return newest.id;
   }
 
   async updateCycleEnd(id: string, cycleEndIso: string) {
