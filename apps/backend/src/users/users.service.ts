@@ -17,6 +17,7 @@ import {
 } from "../auth/username.util";
 import { FUEL_PROFILE_PRICE_CHANGED } from "../field/field.events";
 import { validatePersonalBonusTriplet } from "../payroll/payroll-accrual.util";
+import { kyivTodayYmd, parseOptionalBirthDate } from "./user-profile.util";
 
 const OPEN_TASK_STATUSES: TaskStatus[] = [TaskStatus.OPEN, TaskStatus.IN_PROGRESS];
 const OPEN_CONVERSATION_STATUSES: ConversationStatus[] = [
@@ -94,11 +95,21 @@ export class UsersService {
     });
   }
 
+  private userDetailInclude() {
+    return {
+      ...this.userListInclude,
+      equipment: {
+        orderBy: { createdAt: "asc" as const },
+        select: { id: true, name: true, serialNumber: true, createdAt: true },
+      },
+    };
+  }
+
   async getUserById(id: string, actor?: AuthUser) {
     if (!id) throw new BadRequestException("id is required");
     const user = await this.prisma.user.findUnique({
       where: { id },
-      include: this.userListInclude,
+      include: this.userDetailInclude(),
     });
     if (!user) throw new NotFoundException("User not found");
     if (!this.canActorAccessUser(actor, user.id, user.leadId)) {
@@ -117,6 +128,7 @@ export class UsersService {
     lastName?: string;
     role?: string;
     isActive?: boolean;
+    birthDate?: Date | null;
   }) {
     if (!payload?.email) throw new BadRequestException("email is required");
 
@@ -145,6 +157,7 @@ export class UsersService {
         username,
         passwordHash: passwordHashValue,
         fullName: payload.fullName ?? "",
+        birthDate: payload.birthDate === undefined ? undefined : payload.birthDate,
         role: (payload.role as UserRole) ?? undefined,
         isActive: payload.isActive ?? undefined,
       },
@@ -159,6 +172,7 @@ export class UsersService {
       username?: string | null;
       password?: string;
       fullName?: string;
+      birthDate?: Date | null;
       firstName?: string;
       lastName?: string;
       isActive?: boolean;
@@ -185,6 +199,7 @@ export class UsersService {
     const data: Prisma.UserUpdateInput = {
       email: payload.email ?? undefined,
       fullName: payload.fullName ?? undefined,
+      birthDate: payload.birthDate,
     };
 
     // isActive is controlled only via dismiss/restore — ignore on PATCH.
@@ -498,5 +513,128 @@ export class UsersService {
     if (!id) throw new BadRequestException("id is required");
     await this.settings.syncOrgChartRemoveUserFromAllSlots(id);
     return this.prisma.user.delete({ where: { id } });
+  }
+
+  async updateSelf(actor: AuthUser | undefined, body: Record<string, unknown>) {
+    if (!actor?.id) throw new ForbiddenException("User is not authenticated");
+
+    const payload: {
+      fullName?: string;
+      birthDate?: Date | null;
+      password?: string;
+      routeStartLat?: number | null;
+      routeStartLng?: number | null;
+      routeEndLat?: number | null;
+      routeEndLng?: number | null;
+      routeStartLabel?: string | null;
+      routeEndLabel?: string | null;
+      vehicleLabel?: string | null;
+      usePersonalCar?: boolean;
+    } = {};
+
+    if (body.fullName !== undefined) {
+      const name = String(body.fullName ?? "").trim();
+      if (!name) throw new BadRequestException("fullName is required");
+      payload.fullName = name;
+    }
+
+    const birth = parseOptionalBirthDate(body.birthDate, kyivTodayYmd());
+    if (!birth.ok) throw new BadRequestException(birth.error);
+    if (birth.date !== undefined) payload.birthDate = birth.date;
+
+    if (body.password !== undefined && body.password !== null && String(body.password).trim() !== "") {
+      const password = String(body.password).trim();
+      if (password.length < 6) {
+        throw new BadRequestException("password must be at least 6 characters");
+      }
+      payload.password = password;
+    }
+
+    const start = this.parseCoordPair(body.routeStartLat, body.routeStartLng);
+    if (start) {
+      payload.routeStartLat = start.lat;
+      payload.routeStartLng = start.lng;
+    }
+    const end = this.parseCoordPair(body.routeEndLat, body.routeEndLng);
+    if (end) {
+      payload.routeEndLat = end.lat;
+      payload.routeEndLng = end.lng;
+    }
+
+    if (body.routeStartLabel !== undefined) payload.routeStartLabel = this.optionalLabel(body.routeStartLabel);
+    if (body.routeEndLabel !== undefined) payload.routeEndLabel = this.optionalLabel(body.routeEndLabel);
+    if (body.vehicleLabel !== undefined) payload.vehicleLabel = this.optionalLabel(body.vehicleLabel);
+    if (body.usePersonalCar !== undefined) payload.usePersonalCar = Boolean(body.usePersonalCar);
+
+    await this.updateUser(actor.id, payload);
+    return this.getUserById(actor.id, actor);
+  }
+
+  async createEquipment(userId: string, input: { name: unknown; serialNumber: unknown }) {
+    await this.assertUserExists(userId);
+    const name = String(input.name ?? "").trim();
+    if (!name) throw new BadRequestException("name is required");
+    return this.prisma.userEquipment.create({
+      data: { userId, name, serialNumber: this.optionalLabel(input.serialNumber) },
+      select: { id: true, name: true, serialNumber: true, createdAt: true },
+    });
+  }
+
+  async updateEquipment(
+    userId: string,
+    itemId: string,
+    input: { name?: unknown; serialNumber?: unknown },
+  ) {
+    const existing = await this.prisma.userEquipment.findFirst({ where: { id: itemId, userId } });
+    if (!existing) throw new NotFoundException("Equipment not found");
+    const data: Prisma.UserEquipmentUpdateInput = {};
+    if (input.name !== undefined) {
+      const name = String(input.name ?? "").trim();
+      if (!name) throw new BadRequestException("name is required");
+      data.name = name;
+    }
+    if (input.serialNumber !== undefined) data.serialNumber = this.optionalLabel(input.serialNumber);
+    return this.prisma.userEquipment.update({
+      where: { id: itemId },
+      data,
+      select: { id: true, name: true, serialNumber: true, createdAt: true },
+    });
+  }
+
+  async deleteEquipment(userId: string, itemId: string) {
+    const existing = await this.prisma.userEquipment.findFirst({ where: { id: itemId, userId } });
+    if (!existing) throw new NotFoundException("Equipment not found");
+    await this.prisma.userEquipment.delete({ where: { id: itemId } });
+    return { ok: true as const };
+  }
+
+  private async assertUserExists(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    if (!user) throw new NotFoundException("User not found");
+  }
+
+  private optionalLabel(value: unknown): string | null {
+    if (value === null || value === undefined) return null;
+    const text = String(value).trim();
+    return text === "" ? null : text;
+  }
+
+  private parseCoordPair(
+    latRaw: unknown,
+    lngRaw: unknown,
+  ): { lat: number | null; lng: number | null } | undefined {
+    if (latRaw === undefined && lngRaw === undefined) return undefined;
+    const parseOne = (value: unknown): number | null => {
+      if (value === null || value === undefined || value === "") return null;
+      const n = typeof value === "number" ? value : Number(String(value).replace(",", "."));
+      if (!Number.isFinite(n)) throw new BadRequestException("Invalid coordinate");
+      return n;
+    };
+    const lat = parseOne(latRaw);
+    const lng = parseOne(lngRaw);
+    if ((lat == null) !== (lng == null)) {
+      throw new BadRequestException("Both coordinates are required for a route point");
+    }
+    return { lat, lng };
   }
 }

@@ -4,8 +4,11 @@ import { describe, it } from "node:test";
 import {
   SHIFT_HOME_NEAR_M,
   isNearHome,
+  parseClientLatLng,
+  parseClientLatLngDetailed,
   suggestDestinationKind,
   suggestOriginKind,
+  uaFieldLatLngOrNull,
 } from "../field-shift-anchors.util";
 
 const home = { lat: 50.45, lng: 30.52 };
@@ -13,6 +16,24 @@ const home = { lat: 50.45, lng: 30.52 };
 describe("field-shift-anchors", () => {
   it("SHIFT_HOME_NEAR_M is 1 km", () => {
     assert.equal(SHIFT_HOME_NEAR_M, 1000);
+  });
+
+  it("parseClientLatLng rejects Lima REB spoof (out_of_region)", () => {
+    const detailed = parseClientLatLngDetailed({ lat: -12.039, lng: -77.04 });
+    assert.equal(detailed.point, null);
+    assert.equal(detailed.rejectReason, "out_of_region");
+    assert.equal(parseClientLatLng({ lat: -12.039, lng: -77.04 }), null);
+  });
+
+  it("parseClientLatLng accepts Odessa coords", () => {
+    const p = parseClientLatLng({ lat: 46.48, lng: 30.73 });
+    assert.ok(p);
+    assert.equal(p!.lat, 46.48);
+  });
+
+  it("uaFieldLatLngOrNull drops stored out-of-UA anchors", () => {
+    assert.equal(uaFieldLatLngOrNull(-12.039, -77.04), null);
+    assert.ok(uaFieldLatLngOrNull(46.48, 30.73));
   });
 
   it("suggestOriginKind: GPS near garage → HOME", () => {

@@ -13,6 +13,7 @@ import { getUserFriendlyApiError } from "@/lib/api/errors";
 import { apiHttp } from "../../lib/api/client";
 import { usersApi, type User, type UserRole } from "@/lib/api/resources/users";
 import { formatDateTime } from "@/lib/crmDatetime";
+import { EmployeeEquipmentSection } from "@/components/users/EmployeeEquipmentSection";
 import { EmployeeRoutePointsSection } from "./EmployeeRoutePointsSection";
 import { RouteAddressInput } from "./RouteAddressInput";
 import { useRouteAddressField } from "./useRouteAddressField";
@@ -34,6 +35,7 @@ type TabId = "account" | "field" | "dayPlan" | "access";
 type FormSnapshot = {
   email: string;
   fullName: string;
+  birthDate: string;
   username: string;
   role: UserRole;
   leadId: string;
@@ -69,9 +71,22 @@ function parseCoord(s: string): number | null | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+function birthDateToInput(value: string | null | undefined): string {
+  if (!value) return "";
+  return String(value).slice(0, 10);
+}
+
+function todayInputValue(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
 function snapshotFromForm(
   email: string,
   fullName: string,
+  birthDate: string,
   username: string,
   role: UserRole,
   leadId: string,
@@ -90,6 +105,7 @@ function snapshotFromForm(
   return {
     email: email.trim(),
     fullName: fullName.trim(),
+    birthDate: birthDate.trim(),
     username: username.trim(),
     role,
     leadId,
@@ -135,6 +151,7 @@ export function EmployeeModal({
 
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
+  const [birthDate, setBirthDate] = useState("");
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<UserRole>("USER");
   const [isActive, setIsActive] = useState(true);
@@ -187,10 +204,11 @@ export function EmployeeModal({
   const currentSnapshot = useMemo(
     () =>
       snapshotFromForm(
-        email,
-        fullName,
-        username,
-        role,
+      email,
+      fullName,
+      birthDate,
+      username,
+      role,
         leadId,
         fuelLitersPer100km,
         fuelPricePerLiter,
@@ -207,6 +225,7 @@ export function EmployeeModal({
     [
       email,
       fullName,
+      birthDate,
       username,
       role,
       leadId,
@@ -233,17 +252,19 @@ export function EmployeeModal({
       return (
         email.trim() !== "" ||
         fullName.trim() !== "" ||
+        birthDate.trim() !== "" ||
         username.trim() !== "" ||
         password.trim() !== "" ||
         role !== "USER"
       );
     }
     return JSON.stringify(currentSnapshot) !== initialSnapshotRef.current;
-  }, [mode, email, fullName, username, password, role, currentSnapshot]);
+  }, [mode, email, fullName, birthDate, username, password, role, currentSnapshot]);
 
   const applyUserToForm = useCallback((user: Employee) => {
     setEmail(user.email ?? "");
     setFullName(user.fullName ?? "");
+    setBirthDate(birthDateToInput(user.birthDate));
     setUsername(user.username ?? "");
     setRole(user.role ?? "USER");
     setInitialRole(user.role ?? "USER");
@@ -282,6 +303,7 @@ export function EmployeeModal({
     const snap = snapshotFromForm(
       user.email ?? "",
       user.fullName ?? "",
+      birthDateToInput(user.birthDate),
       user.username ?? "",
       user.role ?? "USER",
       user.leadId ?? "",
@@ -319,6 +341,7 @@ export function EmployeeModal({
       setLoadedUser(null);
       setEmail("");
       setFullName("");
+      setBirthDate("");
       setUsername("");
       setRole("USER");
       setInitialRole("USER");
@@ -466,6 +489,7 @@ export function EmployeeModal({
     if (mode === "edit" && password.trim().length > 0 && password.trim().length < 6) {
       return t.passwordMin;
     }
+    if (birthDate && birthDate > todayInputValue()) return t.birthDateFuture;
 
     return null;
   };
@@ -485,6 +509,7 @@ export function EmployeeModal({
         await usersApi.create({
           email: email.trim(),
           fullName: fullName.trim() || null,
+          birthDate: birthDate.trim() || null,
           username: username.trim() || undefined,
           password: password.trim(),
           role,
@@ -497,6 +522,7 @@ export function EmployeeModal({
         await usersApi.update(userId, {
           email: email.trim(),
           fullName: fullName.trim() || null,
+          birthDate: birthDate.trim() || null,
           username: username.trim() || null,
           ...(password.trim().length > 0 ? { password: password.trim() } : {}),
           routeStartLat: parseCoord(routeStart.lat),
@@ -705,6 +731,18 @@ export function EmployeeModal({
             disabled={saving}
             placeholder="John Doe"
             autoComplete="name"
+          />
+        </div>
+
+        <div>
+          <label className={labelClass}>{t.birthDate}</label>
+          <input
+            type="date"
+            className={controlClass}
+            value={birthDate}
+            max={todayInputValue()}
+            onChange={(e) => setBirthDate(e.target.value)}
+            disabled={saving}
           />
         </div>
 
@@ -1067,7 +1105,14 @@ export function EmployeeModal({
   if (loadingUser && mode === "edit" && !email) {
     tabBody = <PageLoading inline />;
   } else if (mode === "create" || activeTab === "account") {
-    tabBody = accountSection;
+    tabBody = (
+      <div className="space-y-4">
+        {accountSection}
+        {mode === "edit" && userId ? (
+          <EmployeeEquipmentSection userId={userId} canEdit={actorRole === "ADMIN"} />
+        ) : null}
+      </div>
+    );
   } else if (activeTab === "field") {
     tabBody = fieldSection;
   } else if (activeTab === "dayPlan" && userId && dayPlanMounted) {

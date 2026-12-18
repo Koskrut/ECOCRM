@@ -5,9 +5,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiHttp } from "@/lib/api/client";
 import { formatUserRole } from "@/lib/roleLabels";
 import { authApi, type MeResponse } from "@/lib/api/resources/auth";
+import { strings } from "@/locales";
 
 function getInitials(me: MeResponse | null): string {
-  const name = me?.user?.name?.trim() ?? "";
+  const name = me?.user?.fullName?.trim() || me?.user?.name?.trim() || "";
   const email = me?.user?.email?.trim() ?? "";
   const source = name || email || "U";
   const parts = source.split(/\s+/).filter(Boolean);
@@ -24,10 +25,19 @@ export function UserMenu() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    authApi
-      .me()
-      .then((r) => setMe(r))
-      .catch(() => setMe({ user: null }));
+    const load = () => {
+      authApi
+        .me()
+        .then((r) => setMe(r))
+        .catch(() => setMe({ user: null }));
+    };
+    load();
+    window.addEventListener("focus", load);
+    window.addEventListener("crm-profile-updated", load);
+    return () => {
+      window.removeEventListener("focus", load);
+      window.removeEventListener("crm-profile-updated", load);
+    };
   }, []);
 
   useEffect(() => {
@@ -49,8 +59,10 @@ export function UserMenu() {
   }, [open]);
 
   const initials = useMemo(() => getInitials(me), [me]);
-  const displayName = me?.user?.name?.trim() || me?.user?.email || "Account";
+  const displayName =
+    me?.user?.fullName?.trim() || me?.user?.name?.trim() || me?.user?.email || "Account";
   const role = me?.user?.role ?? null;
+  const canOpenEmployees = role === "ADMIN" || role === "LEAD";
 
   const logout = async () => {
     try {
@@ -95,20 +107,30 @@ export function UserMenu() {
 
           <div className="py-1">
             <Link
-              href="/employees"
+              href="/profile"
               role="menuitem"
               onClick={() => setOpen(false)}
               className="block px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50"
             >
-              Employees
+              {strings.nav.myProfile}
             </Link>
+            {canOpenEmployees ? (
+              <Link
+                href="/employees"
+                role="menuitem"
+                onClick={() => setOpen(false)}
+                className="block px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50"
+              >
+                {strings.nav.employees}
+              </Link>
+            ) : null}
             <Link
               href="/settings"
               role="menuitem"
               onClick={() => setOpen(false)}
               className="block px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50"
             >
-              Settings
+              {strings.nav.settings}
             </Link>
           </div>
 
@@ -119,7 +141,7 @@ export function UserMenu() {
               onClick={logout}
               className="w-full rounded-lg px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
             >
-              Вийти
+              {strings.nav.logout}
             </button>
           </div>
         </div>

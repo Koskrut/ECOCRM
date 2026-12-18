@@ -47,6 +47,7 @@ const HOLE_WARNING = new Set([
   "gps_track_degraded",
   "gps_track_ineligible",
   "gps_partial_coverage",
+  "gps_capped_over_visits",
 ]);
 
 function warningText(code: string): string | null {

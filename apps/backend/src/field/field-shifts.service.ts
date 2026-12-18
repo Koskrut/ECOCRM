@@ -44,9 +44,10 @@ import {
   type FieldShiftAnchorKindValue,
   type LatLng,
   parseAnchorKind,
-  parseClientLatLng,
+  parseClientLatLngDetailed,
   parseMobilityMode,
   suggestDestinationKind,
+  suggestOriginKind,
 } from "./field-shift-anchors.util";
 import {
   deriveDevicePresence,
@@ -152,25 +153,48 @@ export class FieldShiftsService {
     return { start, end: endExplicit ?? start };
   }
 
+  /** Last track sample inside UA field bbox (ignores REB/Lima spoofs). */
   private async loadLastSampleLatLng(shiftId: string): Promise<LatLng | null> {
-    const findFirst = this.prisma.fieldLocationSample?.findFirst;
-    if (typeof findFirst !== "function") return null;
-    const last = await findFirst({
+    const findMany = this.prisma.fieldLocationSample?.findMany;
+    if (typeof findMany !== "function") return null;
+    const samples = await findMany({
       where: { shiftId },
       orderBy: { clientRecordedAt: "desc" },
-      select: { lat: true, lng: true },
+      take: 200,
+      select: { lat: true, lng: true, clientRecordedAt: true },
     });
-    if (!last) return null;
-    return { lat: last.lat, lng: last.lng };
+    if (!samples?.length) return null;
+    const inRegion = lastInRegionSample(samples);
+    if (!inRegion) return null;
+    return { lat: inRegion.lat, lng: inRegion.lng };
   }
 
+  private logRejectedClientGps(
+    context: string,
+    rejectReason: string | null,
+    lat?: number | null,
+    lng?: number | null,
+  ) {
+    if (!rejectReason) return;
+    this.logger.warn(
+      `Shift anchor GPS rejected (${context}): ${rejectReason} lat=${lat} lng=${lng}`,
+    );
+  }
+
+  /**
+   * CURRENT → clientGps (already UA-filtered) → garage HOME → null / throw for interactive start.
+   */
   private resolveOriginAnchors(opts: {
     kind: FieldShiftAnchorKindValue;
     clientGps: LatLng | null;
     garageStart: LatLng | null;
-  }): { kind: FieldShiftAnchorKind; lat: number; lng: number } {
+    /** When false (cron), return null instead of throwing. */
+    requireAnchor?: boolean;
+  }): { kind: FieldShiftAnchorKind; lat: number; lng: number } | null {
+    const requireAnchor = opts.requireAnchor !== false;
     if (opts.kind === "HOME") {
       if (!opts.garageStart) {
+        if (!requireAnchor) return null;
         throw new BadRequestException("Home route start is not configured in profile");
       }
       return {
@@ -179,23 +203,39 @@ export class FieldShiftsService {
         lng: opts.garageStart.lng,
       };
     }
-    if (!opts.clientGps) {
-      throw new BadRequestException("Geolocation is required when starting from current location");
+    if (opts.clientGps) {
+      return {
+        kind: FieldShiftAnchorKind.CURRENT,
+        lat: opts.clientGps.lat,
+        lng: opts.clientGps.lng,
+      };
     }
-    return {
-      kind: FieldShiftAnchorKind.CURRENT,
-      lat: opts.clientGps.lat,
-      lng: opts.clientGps.lng,
-    };
+    // CURRENT without valid UA GPS → HOME fallback
+    if (opts.garageStart) {
+      this.logger.warn(
+        "Shift origin CURRENT without in-UA GPS — falling back to HOME garage",
+      );
+      return {
+        kind: FieldShiftAnchorKind.HOME,
+        lat: opts.garageStart.lat,
+        lng: opts.garageStart.lng,
+      };
+    }
+    if (!requireAnchor) return null;
+    throw new BadRequestException("Geolocation is required when starting from current location");
   }
 
   private resolveDestinationAnchors(opts: {
     kind: FieldShiftAnchorKindValue;
     clientGps: LatLng | null;
     garageEnd: LatLng | null;
-  }): { kind: FieldShiftAnchorKind; lat: number; lng: number } {
+    /** Interactive end throws; cron/stale returns null. */
+    requireAnchor?: boolean;
+  }): { kind: FieldShiftAnchorKind; lat: number; lng: number } | null {
+    const requireAnchor = opts.requireAnchor !== false;
     if (opts.kind === "HOME") {
       if (!opts.garageEnd) {
+        if (!requireAnchor) return null;
         throw new BadRequestException("Home route end is not configured in profile");
       }
       return {
@@ -204,14 +244,25 @@ export class FieldShiftsService {
         lng: opts.garageEnd.lng,
       };
     }
-    if (!opts.clientGps) {
-      throw new BadRequestException("Geolocation is required when ending at current location");
+    if (opts.clientGps) {
+      return {
+        kind: FieldShiftAnchorKind.CURRENT,
+        lat: opts.clientGps.lat,
+        lng: opts.clientGps.lng,
+      };
     }
-    return {
-      kind: FieldShiftAnchorKind.CURRENT,
-      lat: opts.clientGps.lat,
-      lng: opts.clientGps.lng,
-    };
+    if (opts.garageEnd) {
+      this.logger.warn(
+        "Shift destination CURRENT without in-UA GPS — falling back to HOME garage",
+      );
+      return {
+        kind: FieldShiftAnchorKind.HOME,
+        lat: opts.garageEnd.lat,
+        lng: opts.garageEnd.lng,
+      };
+    }
+    if (!requireAnchor) return null;
+    throw new BadRequestException("Geolocation is required when ending at current location");
   }
 
   /** Infer destination for cron / forced close (no UI dialog). */
@@ -222,15 +273,12 @@ export class FieldShiftsService {
     const garage = await this.loadOwnerGarage(ownerId);
     const lastGps = await this.loadLastSampleLatLng(shiftId);
     const kind = suggestDestinationKind(lastGps, garage.end);
-    try {
-      return this.resolveDestinationAnchors({
-        kind,
-        clientGps: lastGps,
-        garageEnd: garage.end,
-      });
-    } catch {
-      return null;
-    }
+    return this.resolveDestinationAnchors({
+      kind,
+      clientGps: lastGps,
+      garageEnd: garage.end,
+      requireAnchor: false,
+    });
   }
 
   private async closeShift(
@@ -568,15 +616,23 @@ export class FieldShiftsService {
     }
 
     const garage = await this.loadOwnerGarage(ownerId);
-    const clientGps = parseClientLatLng({ lat: input.originLat, lng: input.originLng });
+    const parsedOrigin = parseClientLatLngDetailed({
+      lat: input.originLat,
+      lng: input.originLng,
+    });
+    this.logRejectedClientGps("start.origin", parsedOrigin.rejectReason, input.originLat, input.originLng);
+    const clientGps = parsedOrigin.point;
     const originKind =
-      parseAnchorKind(input.originKind) ??
-      (garage.start && !clientGps ? "HOME" : clientGps ? "CURRENT" : "HOME");
+      parseAnchorKind(input.originKind) ?? suggestOriginKind(clientGps, garage.start);
     const origin = this.resolveOriginAnchors({
       kind: originKind,
       clientGps,
       garageStart: garage.start,
+      requireAnchor: true,
     });
+    if (!origin) {
+      throw new BadRequestException("Cannot start shift without origin GPS or home garage");
+    }
 
     const mobilityMode = parseMobilityMode(input.mobilityMode) ?? FieldShiftMobilityMode.CAR;
     const mobilityNote =
@@ -695,15 +751,28 @@ export class FieldShiftsService {
 
     const garage = await this.loadOwnerGarage(actor.id);
     const lastGps = await this.loadLastSampleLatLng(shiftId);
-    const clientGps =
-      parseClientLatLng({ lat: input?.destinationLat, lng: input?.destinationLng }) ?? lastGps;
+    const parsedDest = parseClientLatLngDetailed({
+      lat: input?.destinationLat,
+      lng: input?.destinationLng,
+    });
+    this.logRejectedClientGps(
+      "end.destination",
+      parsedDest.rejectReason,
+      input?.destinationLat,
+      input?.destinationLng,
+    );
+    const clientGps = parsedDest.point ?? lastGps;
     const destinationKind =
       parseAnchorKind(input?.destinationKind) ?? suggestDestinationKind(clientGps, garage.end);
     const destination = this.resolveDestinationAnchors({
       kind: destinationKind,
       clientGps,
       garageEnd: garage.end,
+      requireAnchor: true,
     });
+    if (!destination) {
+      throw new BadRequestException("Cannot end shift without destination GPS or home garage");
+    }
 
     const endReason = parseShiftEndReason(input?.reason) ?? "user";
     return this.closeShift(shiftId, shift.ownerId, new Date(), destination, endReason);

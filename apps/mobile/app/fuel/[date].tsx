@@ -330,7 +330,8 @@ export default function FuelDayScreen() {
                       if (reason === "fact_gps_capped") return t("fuel.payoutSourceGpsCapped");
                       if (
                         reason === "fact_gps_over_visits" ||
-                        reason === "fact_gps_whole_track"
+                        reason === "fact_gps_whole_track" ||
+                        reason === "fact_gps_vs_inflated_visits"
                       ) {
                         return t("fuel.payoutSourceGps");
                       }

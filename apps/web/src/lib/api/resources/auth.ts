@@ -4,6 +4,7 @@ export type MeResponse = {
   user: {
     id: string;
     email: string;
+    fullName?: string | null;
     name?: string | null;
     role?: string | null;
   } | null;

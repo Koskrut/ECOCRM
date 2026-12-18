@@ -41,7 +41,7 @@ function carDay(partial: Partial<CompensationPayoutInput>): CompensationPayoutIn
   };
 }
 
-describe("selectCompensationPayout visits_floor_gps_capped_v3", () => {
+describe("selectCompensationPayout visits_floor_gps_capped_v4", () => {
   it("GPS below visits → visits floor (04.12 shape)", () => {
     const r = selectCompensationPayout(
       carDay({ visitRouteKm: 17.9, snappedTrackDistanceKm: 16.7 }),
@@ -60,15 +60,53 @@ describe("selectCompensationPayout visits_floor_gps_capped_v3", () => {
     assert.equal(r.payoutReason, "fact_gps_over_visits");
   });
 
-  it("GPS above visits×CAP → capped + warning", () => {
+  it("short city day: GPS within visits+15 even above ×1.35 (Колосова shape)", () => {
+    // visits 2.4 × 1.35 = 3.2, but abs cap = 17.4 → pay full 9.5 GPS
     const r = selectCompensationPayout(
-      carDay({ visitRouteKm: 7.3, snappedTrackDistanceKm: 16.8 }),
+      carDay({ visitRouteKm: 2.4, snappedTrackDistanceKm: 9.5 }),
     );
     assert.equal(r.kind, "fact_gps");
-    assert.equal(r.compensationKm, 9.9);
+    assert.equal(r.compensationKm, 9.5);
+    assert.equal(r.payoutReason, "fact_gps_over_visits");
+    assert.equal(r.gpsCapKm, 17.4);
+  });
+
+  it("GPS above max(visits×1.35, visits+15) → capped + warning", () => {
+    // visits 7.3 → ratio 9.9, abs 22.3 → cap 22.3; gps 30 → capped at 22.3
+    const r = selectCompensationPayout(
+      carDay({ visitRouteKm: 7.3, snappedTrackDistanceKm: 30 }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 22.3);
     assert.equal(r.payoutReason, "fact_gps_capped");
     assert.ok(r.warnings.includes("gps_capped_over_visits"));
-    assert.equal(r.gpsCapKm, 9.9);
+    assert.equal(r.gpsCapKm, 22.3);
+  });
+
+  it("Lima-inflated visits vs sane GPS → pay GPS + triangle warning", () => {
+    const r = selectCompensationPayout(
+      carDay({ visitRouteKm: 1026.3, snappedTrackDistanceKm: 9.5 }),
+    );
+    assert.equal(r.kind, "fact_gps");
+    assert.equal(r.compensationKm, 9.5);
+    assert.equal(r.payoutReason, "fact_gps_vs_inflated_visits");
+    assert.ok(r.warnings.includes("visits_route_implausibly_long_vs_gps"));
+    assert.equal(fuelWarningLightsTriangle("visits_route_implausibly_long_vs_gps"), true);
+  });
+
+  it("compensationKm > 600 adds review warning without zeroing", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        visitRouteKm: 650,
+        snappedTrackDistanceKm: null,
+        hasTrackingEnabledShift: false,
+        filteredSampleCount: 0,
+      }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 650);
+    assert.ok(r.warnings.includes("compensation_km_review_required"));
+    assert.equal(fuelWarningLightsTriangle("compensation_km_review_required"), true);
   });
 
   it("track_too_short → visits floor with hole suffix", () => {
@@ -182,7 +220,8 @@ describe("selectCompensationPayout visits_floor_gps_capped_v3", () => {
     assert.equal(r.payoutReason, "fact_gps_over_visits");
   });
 
-  it("GPS above 1.35× of visits without errand stretch is capped", () => {
+  it("GPS above max(visits×1.35, visits+15) without errand stretch is capped", () => {
+    // visits 40 → ratio 54, abs 55 → cap 55; gps 60 → capped
     const r = selectCompensationPayout(
       carDay({
         plannedKm: 40,
@@ -193,7 +232,7 @@ describe("selectCompensationPayout visits_floor_gps_capped_v3", () => {
       }),
     );
     assert.equal(r.kind, "fact_gps");
-    assert.equal(r.compensationKm, 54);
+    assert.equal(r.compensationKm, 55);
     assert.equal(r.payoutReason, "fact_gps_capped");
   });
 

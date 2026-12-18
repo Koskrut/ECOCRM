@@ -1,4 +1,16 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import type { Request } from "express";
 import type { AuthUser } from "../auth/auth.types";
@@ -6,6 +18,7 @@ import { Roles } from "../auth/roles.decorator";
 import { RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionKeys } from "../rbac/rbac.constants";
 import { UsersService } from "./users.service";
+import { kyivTodayYmd, parseOptionalBirthDate } from "./user-profile.util";
 
 @Controller("users")
 export class UsersController {
@@ -39,6 +52,46 @@ export class UsersController {
     return { user };
   }
 
+  @Patch("me")
+  async updateMe(@Req() req: Request & { user?: AuthUser }, @Body() body: Record<string, unknown>) {
+    if (!req.user) throw new ForbiddenException("User is not authenticated");
+    const user = await this.usersService.updateSelf(req.user, body ?? {});
+    return { user };
+  }
+
+  @Post(":id/equipment")
+  @Roles(UserRole.ADMIN)
+  @RequirePermission(PermissionKeys.UsersManage)
+  async createEquipment(@Param("id") id: string, @Body() body: Record<string, unknown>) {
+    const item = await this.usersService.createEquipment(id, {
+      name: body?.name,
+      serialNumber: body?.serialNumber,
+    });
+    return { item };
+  }
+
+  @Patch(":id/equipment/:itemId")
+  @Roles(UserRole.ADMIN)
+  @RequirePermission(PermissionKeys.UsersManage)
+  async updateEquipment(
+    @Param("id") id: string,
+    @Param("itemId") itemId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const item = await this.usersService.updateEquipment(id, itemId, {
+      name: body?.name,
+      serialNumber: body?.serialNumber,
+    });
+    return { item };
+  }
+
+  @Delete(":id/equipment/:itemId")
+  @Roles(UserRole.ADMIN)
+  @RequirePermission(PermissionKeys.UsersManage)
+  async deleteEquipment(@Param("id") id: string, @Param("itemId") itemId: string) {
+    return this.usersService.deleteEquipment(id, itemId);
+  }
+
   @Get(":id")
   async getOne(@Param("id") id: string, @Req() req: Request & { user?: AuthUser }) {
     const user = await this.usersService.getUserById(id, req.user);
@@ -49,6 +102,8 @@ export class UsersController {
   @Roles(UserRole.ADMIN)
   @RequirePermission(PermissionKeys.UsersManage)
   async create(@Body() body: Record<string, unknown>) {
+    const birth = parseOptionalBirthDate(body.birthDate, kyivTodayYmd());
+    if (!birth.ok) throw new BadRequestException(birth.error);
     const user = await this.usersService.createUser({
       email: String(body.email ?? ""),
       username: body.username != null ? String(body.username) : undefined,
@@ -58,6 +113,7 @@ export class UsersController {
       password: body.password != null ? String(body.password) : undefined,
       role: body.role != null ? String(body.role) : undefined,
       isActive: body.isActive !== undefined ? Boolean(body.isActive) : undefined,
+      birthDate: birth.date ?? undefined,
     });
 
     return { user };
@@ -67,6 +123,8 @@ export class UsersController {
   @Roles(UserRole.ADMIN)
   @RequirePermission(PermissionKeys.UsersManage)
   async update(@Param("id") id: string, @Body() body: Record<string, unknown>) {
+    const birth = parseOptionalBirthDate(body.birthDate, kyivTodayYmd());
+    if (!birth.ok) throw new BadRequestException(birth.error);
     const numOrNull = (v: unknown): number | null | undefined => {
       if (v === undefined) return undefined;
       if (v === null || v === "") return null;
@@ -87,6 +145,7 @@ export class UsersController {
             ? null
             : String(body.username),
       fullName: body.fullName != null ? String(body.fullName) : undefined,
+      birthDate: birth.date,
       firstName: body.firstName != null ? String(body.firstName) : undefined,
       password:
         body.password === undefined || body.password === null

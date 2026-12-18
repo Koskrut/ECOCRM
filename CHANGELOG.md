@@ -4,7 +4,29 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.276**.)_
+_(планируемые изменения после **0.2.277**.)_
+
+## [0.2.277] — 2026-12-18
+
+### Summary
+
+Патч **0.2.277**: fuel payout v4 + захист від REB «Лима» (UA bbox); профіль співробітника — дата народження та обладнання.
+
+### Fixed
+
+- **Fuel / REB «Лима»:** якорі зміни (start/end/cron) і read-path `loadShiftDayAnchors` відкидають координати поза UA bbox; візити/errands поза UA не йдуть у fact-маршрут. Підміна GNSS (−12/−77) більше не роздуває OSRM до 1000+ км.
+
+### Changed
+
+- **Fuel payout v4** (`visits_floor_gps_capped_v4`): якщо visits ≫ GPS (×3 і +20 км) — платимо GPS + ⚠ `visits_route_implausibly_long_vs_gps`; cap GPS = `max(visits×1.35, visits+15)`; payout > 600 км → ⚠ `compensation_km_review_required` (суму не обнуляємо). DRAFT/REJECTED перемігрують; SUBMITTED/APPROVED/PAID без змін.
+- **Профіль співробітника:** `User.birthDate`, `UserEquipment`; сторінка `/profile` + редагування в Employee modal (admin).
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.277`**.
+- **Міграція:** `20261218120000_user_birth_date_and_equipment` (`User.birthDate`, `UserEquipment`) — `prisma migrate deploy` / `backend-migrate` до `up`.
+- Опційно після deploy: `npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=YYYY-MM-01 --to=YYYY-MM-DD --drafts-only --apply` для DRAFT/REJECTED на v4.
+- Mobile fuel labels — нова EAS-збірка (не обовʼязково для backend math).
 
 ## [0.2.276] — 2026-12-11
 

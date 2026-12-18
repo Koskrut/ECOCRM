@@ -107,6 +107,7 @@ export class AuthController {
     const extra = await this.prisma.user.findUnique({
       where: { id: request.user.id },
       select: {
+        fullName: true,
         routeStartLat: true,
         routeStartLng: true,
         routeEndLat: true,

@@ -43,7 +43,8 @@ import {
   collectFuelGpsWarnings,
   selectCompensationPayout,
 } from "../field/field-fuel.payout.util";
-import { sanitizeGpsTrack } from "../field/gps-sample-filter";
+import { isInUaFieldRegion, sanitizeGpsTrack } from "../field/gps-sample-filter";
+import { uaFieldLatLngOrNull } from "../field/field-shift-anchors.util";
 import type {
   RouteGeometryBundle,
   RouteGeometryKind,
@@ -115,10 +116,12 @@ export class RoutePlansService {
     };
     const timed: Timed[] = [];
     for (const v of visits) {
+      if (!isInUaFieldRegion(v.coords.lat, v.coords.lng)) continue;
       const t = (v.completedAt ?? v.endsAt ?? v.startsAt)?.getTime() ?? 0;
       timed.push({ t, coords: v.coords, wp: v.wp });
     }
     for (const e of errands) {
+      if (!isInUaFieldRegion(e.lat, e.lng)) continue;
       timed.push({
         t: e.completedAt.getTime(),
         coords: { lat: e.lat, lng: e.lng },
@@ -521,7 +524,11 @@ export class RoutePlansService {
       orderBy: [{ completedAt: "asc" }, { endsAt: "asc" }, { startsAt: "asc" }],
     });
     const ordered = done
-      .map((v) => ({ visit: v, coords: effectiveVisitLatLng(v) }))
+      .map((v) => {
+        const raw = effectiveVisitLatLng(v);
+        const coords = raw ? uaFieldLatLngOrNull(raw.lat, raw.lng) : null;
+        return { visit: v, coords };
+      })
       .filter((x): x is { visit: (typeof done)[0]; coords: { lat: number; lng: number } } => x.coords != null);
 
     const errands = await this.routeErrands.loadCompletedErrandsForDay(ownerId, date);
@@ -1895,7 +1902,7 @@ export class RoutePlansService {
     };
   }
 
-  /** Latest shift of the day — fact visit line origin/destination. */
+  /** Latest shift of the day — fact visit line origin/destination. Out-of-UA (REB) ignored. */
   private async loadShiftDayAnchors(ownerId: string, date: Date): Promise<ShiftDayAnchors> {
     const shift = await this.prisma.fieldShift.findFirst({
       where: { ownerId, date },
@@ -1912,17 +1919,13 @@ export class RoutePlansService {
     if (!shift) {
       return { origin: null, destination: null, hasDestination: false };
     }
-    const origin =
-      shift.originLat != null && shift.originLng != null
-        ? { lat: shift.originLat, lng: shift.originLng }
+    const origin = uaFieldLatLngOrNull(shift.originLat, shift.originLng);
+    const rawDestination =
+      shift.status === "ENDED"
+        ? uaFieldLatLngOrNull(shift.destinationLat, shift.destinationLng)
         : null;
-    const hasDestination =
-      shift.status === "ENDED" &&
-      shift.destinationLat != null &&
-      shift.destinationLng != null;
-    const destination = hasDestination
-      ? { lat: shift.destinationLat!, lng: shift.destinationLng! }
-      : null;
+    const destination = rawDestination;
+    const hasDestination = destination != null;
     return { origin, destination, hasDestination };
   }
 

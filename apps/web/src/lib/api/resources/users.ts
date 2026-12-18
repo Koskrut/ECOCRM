@@ -17,11 +17,19 @@ export type UserPayrollProfile = {
   bonusPercentAbove?: string | number | null;
 };
 
+export type UserEquipmentItem = {
+  id: string;
+  name: string;
+  serialNumber?: string | null;
+  createdAt?: string;
+};
+
 export type User = {
   id: string;
   email: string;
   username?: string | null;
   fullName?: string | null;
+  birthDate?: string | null;
   role: UserRole;
   isActive?: boolean;
   dismissedAt?: string | null;
@@ -35,6 +43,7 @@ export type User = {
   leadId?: string | null;
   fieldProfile?: UserEmployeeFieldProfile | null;
   payrollProfile?: UserPayrollProfile | null;
+  equipment?: UserEquipmentItem[];
 };
 
 export type DismissImpact = {
@@ -48,15 +57,31 @@ export type DismissImpact = {
 export type CreateUserPayload = {
   email: string;
   fullName?: string | null;
+  birthDate?: string | null;
   username?: string;
   password: string;
   role: UserRole;
   isActive?: boolean;
 };
 
+export type UpdateSelfPayload = {
+  fullName?: string;
+  birthDate?: string | null;
+  password?: string;
+  routeStartLat?: number | null;
+  routeStartLng?: number | null;
+  routeEndLat?: number | null;
+  routeEndLng?: number | null;
+  routeStartLabel?: string | null;
+  routeEndLabel?: string | null;
+  vehicleLabel?: string | null;
+  usePersonalCar?: boolean;
+};
+
 export type UpdateUserPayload = {
   email?: string;
   fullName?: string | null;
+  birthDate?: string | null;
   username?: string | null;
   password?: string;
   routeStartLat?: number | null;
@@ -97,6 +122,35 @@ export const usersApi = {
   update: async (id: string, payload: UpdateUserPayload): Promise<User> => {
     const res = await apiHttp.patch<{ user: User }>(`/users/${id}`, payload);
     return res.data.user;
+  },
+
+  updateSelf: async (payload: UpdateSelfPayload): Promise<User> => {
+    const res = await apiHttp.patch<{ user: User }>("/users/me", payload);
+    return res.data.user;
+  },
+
+  createEquipment: async (
+    userId: string,
+    payload: { name: string; serialNumber?: string | null },
+  ): Promise<UserEquipmentItem> => {
+    const res = await apiHttp.post<{ item: UserEquipmentItem }>(`/users/${userId}/equipment`, payload);
+    return res.data.item;
+  },
+
+  updateEquipment: async (
+    userId: string,
+    itemId: string,
+    payload: { name: string; serialNumber?: string | null },
+  ): Promise<UserEquipmentItem> => {
+    const res = await apiHttp.patch<{ item: UserEquipmentItem }>(
+      `/users/${userId}/equipment/${itemId}`,
+      payload,
+    );
+    return res.data.item;
+  },
+
+  removeEquipment: async (userId: string, itemId: string): Promise<void> => {
+    await apiHttp.delete(`/users/${userId}/equipment/${itemId}`);
   },
 
   updateRole: async (id: string, role: UserRole): Promise<User> => {

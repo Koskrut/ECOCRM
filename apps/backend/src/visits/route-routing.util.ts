@@ -131,8 +131,27 @@ export const MIN_VISIT_ROUTE_KM_FOR_SANITY = 2;
 /**
  * If snapped GPS km exceeds this multiple of the visits route (with enough visit km),
  * treat as inflated fallback-route / jitter → pay by visits.
+ * Also used as the relative GPS-over-visits payout cap (v3/v4).
  */
 export const TRACK_VS_VISITS_MAX_RATIO = 1.35;
+
+/**
+ * Visit road vs usable GPS: if visits ≫ GPS by this factor (and absolute delta),
+ * do not pay the visits floor (REB/Lima-inflated OSRM arcs).
+ */
+export const VISITS_VS_GPS_MAX_RATIO = 3;
+
+/**
+ * Absolute allowance above visit road when GPS is usable (short city days).
+ * Cap = max(visits×TRACK_VS_VISITS_MAX_RATIO, visits + this).
+ */
+export const ABS_GPS_OVER_VISITS_ALLOWANCE_KM = 15;
+
+/** Absolute gap (km) required together with {@link VISITS_VS_GPS_MAX_RATIO} to distrust visits. */
+export const VISITS_VS_GPS_ABS_DELTA_KM = 20;
+
+/** Soft review flag when payout km exceeds this (do not zero the amount). */
+export const COMPENSATION_KM_REVIEW_THRESHOLD = 600;
 
 /** Minimum visit-route km before the max-ratio sanity check applies. */
 export const MIN_VISIT_ROUTE_KM_FOR_MAX_SANITY = 2;
