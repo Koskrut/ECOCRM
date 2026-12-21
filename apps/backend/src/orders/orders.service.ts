@@ -1351,38 +1351,45 @@ export class OrdersService {
     const nextPaid = "paidAmount" in dto ? this.num(dto.paidAmount, 0) : existing.paidAmount;
     const a = this.calc(existing.subtotalAmount, nextDiscount, nextPaid);
 
+    if ("paidAmount" in dto && Math.abs(a.paid - this.num(existing.paidAmount, 0)) > 0.005) {
+      const paymentsCount = await this.prisma.payment.count({
+        where: { orderId: id, status: "COMPLETED" },
+      });
+      if (paymentsCount > 0) {
+        throw new BadRequestException(
+          "Сплачену суму рахують платежі замовлення. Змініть платежі, а не поле «Сплачено».",
+        );
+      }
+    }
+
     if ("discountAmount" in dto) data.discountAmount = a.discount;
     if ("paidAmount" in dto) data.paidAmount = a.paid;
 
     // keep totals consistent and sync financialStatus when amounts or payment context change
-    if ("discountAmount" in dto || "paidAmount" in dto) {
-      data.totalAmount = a.total;
-      data.debtAmount = a.debt;
-      data.financialStatus = computeFinancialStatusFromOrder({
-        paymentType: existing.paymentType,
-        totalAmount: a.total,
-        paidAmount: a.paid,
-        debtAmount: a.debt,
-        paymentDueDate: existing.paymentDueDate,
-        orderStage: existing.orderStage ?? undefined,
-      });
-    } else if ("paymentDueDate" in dto || "paymentType" in dto) {
+    const amountsChanged = "discountAmount" in dto || "paidAmount" in dto;
+    if (amountsChanged || "paymentDueDate" in dto || "paymentType" in dto) {
       const nextDue =
-        "paymentDueDate" in dto
-          ? (data.paymentDueDate as Date | null) ?? existing.paymentDueDate
-          : existing.paymentDueDate;
+        "paymentDueDate" in dto ? ((data.paymentDueDate as Date | null) ?? null) : existing.paymentDueDate;
       const nextType =
         ("paymentType" in dto ? data.paymentType : existing.paymentType) as PaymentType | null;
-      const effectiveTotal = Math.max(
-        0,
-        (existing.totalAmount ?? 0) - (existing.returnAdjustmentAmount ?? 0),
-      );
+      const finance = computeOrderDebtAndCredit({
+        totalAmount: amountsChanged ? a.total : existing.totalAmount,
+        returnAdjustmentAmount: existing.returnAdjustmentAmount,
+        paidAmount: a.paid,
+        fxWriteOffAmount: existing.fxWriteOffAmount,
+        orderStage: existing.orderStage,
+      });
+      if (amountsChanged) {
+        data.totalAmount = a.total;
+        data.debtAmount = finance.debtAmount;
+        data.creditAmount = finance.creditAmount;
+      }
       data.financialStatus = computeFinancialStatusFromOrder({
         paymentType: nextType ?? undefined,
-        totalAmount: effectiveTotal,
-        paidAmount: existing.paidAmount,
-        debtAmount: existing.debtAmount,
-        paymentDueDate: nextDue ?? undefined,
+        totalAmount: finance.effectiveTotal,
+        paidAmount: a.paid,
+        debtAmount: amountsChanged ? finance.debtAmount : existing.debtAmount,
+        paymentDueDate: nextDue,
         orderStage: existing.orderStage ?? undefined,
       });
     }
@@ -2900,8 +2907,6 @@ export class OrdersService {
 
   private mapToEntity(o: Record<string, unknown>) {
     const items = (o.items as Array<Record<string, unknown>> | undefined) ?? [];
-    const paidAmount = Number(o.paidAmount) ?? 0;
-    const totalAmount = Number(o.totalAmount) ?? 0;
     const parentOrder = o.parentOrder as { id: string; orderNumber: string } | null | undefined;
     const childOrders =
       (o.childOrders as Array<{ id: string; orderNumber: string; orderStage: string | null }> | undefined) ??

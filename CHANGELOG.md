@@ -4,7 +4,31 @@
 
 ## Unreleased
 
-_(планируемые изменения после **0.2.277**.)_
+_(планируемые изменения после **0.2.278**.)_
+
+## [0.2.278] — 2026-12-21
+
+### Summary
+
+Патч **0.2.278**: fuel payout v4.1; фінанси/дебіторка як знімок на сьогодні (Kyiv overdue + aging); захист `paidAmount`; store header.
+
+### Fixed
+
+- **Order finance:** зміна знижки/типу/дати оплати перераховує борг/кредит з урахуванням повернень і FX write-off; `paymentDueDate` можна очистити; ручний `paidAmount` заборонений, якщо є COMPLETED платежі.
+- **Overdue:** прострочення з наступного Kyiv-календарного дня після «оплата до» (день due не OVERDUE).
+- **Receivables snapshot:** прострочений борг включає company-only замовлення без контакту.
+
+### Changed
+
+- **Fuel payout v4.1** (`visits_floor_gps_capped_v4_1`): дірявий GPS + маршрут візитів > 250 км — сума як є + ⚠ `visits_only_route_review_required`; цілий GPS, який жодного разу не ближче 50 км до зупинок дня — не платимо GPS, візити + ⚠ `gps_far_from_day_stops`. DRAFT/REJECTED перемігрують; SUBMITTED/APPROVED/PAID без змін.
+- **Аналітика фінансів:** періоди в Kyiv; борг — знімок на зараз (не «за період»); вік боргу 1–7 / 8–14 / 15–30 / 31–60 / 61+.
+- **Store:** шапка, каталог систем; Android Mini App click без stopPropagation.
+
+### Upgrade notes
+
+- **`BACKEND_VERSION` / `WEB_VERSION` / `STORE_VERSION` = `0.2.278`**.
+- Нових Prisma-міграцій немає.
+- Опційно після deploy: `npx ts-node scripts/bulk-recalculate-fuel-range.ts --from=YYYY-MM-01 --to=YYYY-MM-DD --drafts-only --apply` для DRAFT/REJECTED на v4.1.
 
 ## [0.2.277] — 2026-12-18
 

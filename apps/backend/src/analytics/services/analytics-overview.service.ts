@@ -11,18 +11,28 @@ import {
 } from "../utils/analytics-filter.builder";
 import { buildTaskOverdueWhere } from "../../tasks/tasks-attention.util";
 import {
-  buildOrderOverduePaymentsWhere,
   buildStuckOrdersBaseWhere,
   filterStuckOrders,
   STUCK_ORDERS_CANDIDATE_CAP,
 } from "../../orders/orders-attention.util";
-import { previousPeriodOfSameLength, type ResolvedPeriod } from "../utils/analytics-date.util";
-import { getBaseCurrency, paymentToBase, safeNum, toBaseCurrency } from "../utils/analytics-currency.util";
+import {
+  kyivDayKey,
+  previousPeriodOfSameLength,
+  type ResolvedPeriod,
+} from "../utils/analytics-date.util";
+import {
+  getBaseCurrency,
+  paymentToBase,
+  safeNum,
+  toBaseCurrency,
+} from "../utils/analytics-currency.util";
 import {
   buildClientAdvanceOrderWhere,
+  buildCompanyOnlyDebtOrderWhere,
   buildReceivablesDebtOrderWhere,
+  buildSnapshotOverdueDebtOrderWhere,
 } from "../../receivables/receivables-scope.util";
-import { sumClientFinanceByContact } from "../../finance/client-finance";
+import { aggregateClientFinance, sumClientFinanceByContact } from "../../finance/client-finance";
 
 export type OverviewCharts = {
   bookedRevenueByDay: { date: string; amount: number; ordersCount: number }[];
@@ -97,7 +107,11 @@ export class AnalyticsOverviewService {
       data,
     };
     if (opts?.compare) {
-      const prev = await this.computePayload(previousPeriodOfSameLength(period.from, period.to), scope, rates);
+      const prev = await this.computePayload(
+        previousPeriodOfSameLength(period.from, period.to),
+        scope,
+        rates,
+      );
       result.compare = { kpi: prev.kpi };
     }
     return result;
@@ -134,12 +148,15 @@ export class AnalyticsOverviewService {
     rates: ExchangeRates,
   ): Promise<OverviewPayload> {
     const orderWhere = buildPeriodOrderWhere(period.from, period.to, scope.orderScope);
-    const pipelineOrderWhere = buildPeriodPipelineOrderWhere(period.from, period.to, scope.orderScope);
+    const pipelineOrderWhere = buildPeriodPipelineOrderWhere(
+      period.from,
+      period.to,
+      scope.orderScope,
+    );
+    const now = new Date();
+    const asOf = period.to < now ? period.to : now;
     const snapshotDebtWhere = buildReceivablesDebtOrderWhere(scope);
-    const overduePaymentsWhere = buildOrderOverduePaymentsWhere({
-      managerId: scope.orderScope.managerId,
-      allowedOwnerIds: scope.orderScope.allowedOwnerIds,
-    });
+    const overduePaymentsWhere = buildSnapshotOverdueDebtOrderWhere(scope, asOf);
     const overdueTaskWhere = buildTaskOverdueWhere({
       managerId: scope.orderScope.managerId,
       allowedAssigneeIds: scope.allowedAssigneeIds,
@@ -174,10 +191,16 @@ export class AnalyticsOverviewService {
       stuckCount,
       leadsNoTouchCount,
       overdueOrdersCount,
+      companyDebtOrders,
     ] = await Promise.all([
       this.prisma.order.findMany({
         where: orderWhere,
-        select: { createdAt: true, totalAmount: true, returnAdjustmentAmount: true, currency: true },
+        select: {
+          createdAt: true,
+          totalAmount: true,
+          returnAdjustmentAmount: true,
+          currency: true,
+        },
       }),
       this.prisma.order.count({ where: orderWhere }),
       this.prisma.payment.findMany({
@@ -225,6 +248,19 @@ export class AnalyticsOverviewService {
       this.countStuckOrders(scope, period),
       this.countLeadsWithoutTouch(scope, period),
       this.prisma.order.count({ where: overduePaymentsWhere }),
+      this.prisma.order.findMany({
+        where: buildCompanyOnlyDebtOrderWhere(scope),
+        select: {
+          companyId: true,
+          debtAmount: true,
+          creditAmount: true,
+          paidAmount: true,
+          currency: true,
+          paymentDueDate: true,
+          orderStage: true,
+          legacySource: true,
+        },
+      }),
     ]);
 
     let bookedRevenue = 0;
@@ -249,9 +285,7 @@ export class AnalyticsOverviewService {
 
     const financeClientIds = [
       ...new Set(
-        [...debtOrders, ...advanceOrders]
-          .map((o) => o.clientId)
-          .filter((id): id is string => !!id),
+        [...debtOrders, ...advanceOrders].map((o) => o.clientId).filter((id): id is string => !!id),
       ),
     ];
     const balanceRows =
@@ -265,9 +299,25 @@ export class AnalyticsOverviewService {
       [...debtOrders, ...advanceOrders],
       balanceRows,
       rates,
+      asOf,
     );
-    const debtTotal = clientFinance.debtTotal;
-    const overdueDebt = clientFinance.overdueTotal;
+    const companyById = new Map<string, typeof companyDebtOrders>();
+    for (const order of companyDebtOrders) {
+      if (!order.companyId) continue;
+      const list = companyById.get(order.companyId) ?? [];
+      list.push(order);
+      companyById.set(order.companyId, list);
+    }
+    let companyDebtTotal = 0;
+    let companyOverdueTotal = 0;
+    for (const list of companyById.values()) {
+      const snap = aggregateClientFinance(list, [], rates, asOf);
+      companyDebtTotal += snap.netDebt;
+      companyOverdueTotal += snap.overdue;
+    }
+    const roundMoney = (n: number) => Math.round(n * 100) / 100;
+    const debtTotal = roundMoney(clientFinance.debtTotal + companyDebtTotal);
+    const overdueDebt = roundMoney(clientFinance.overdueTotal + companyOverdueTotal);
     let overdueDebtAmount = 0;
     for (const o of overdueDebtOrders) {
       overdueDebtAmount += toBaseCurrency(safeNum(o.debtAmount), o.currency, rates);
@@ -321,7 +371,7 @@ export class AnalyticsOverviewService {
   ): OverviewCharts["bookedRevenueByDay"] {
     const byDay = new Map<string, { amount: number; ordersCount: number }>();
     for (const o of orders) {
-      const date = o.createdAt.toISOString().slice(0, 10);
+      const date = kyivDayKey(o.createdAt);
       const cur = (o.currency || "USD").trim().toUpperCase();
       const amount = toBaseCurrency(
         Math.max(0, safeNum(o.totalAmount) - safeNum(o.returnAdjustmentAmount)),
@@ -350,7 +400,7 @@ export class AnalyticsOverviewService {
     const byDay = new Map<string, { amount: number; paymentCount: number }>();
     for (const p of payments) {
       if (!p.paidAt) continue;
-      const date = p.paidAt.toISOString().slice(0, 10);
+      const date = kyivDayKey(p.paidAt);
       const cur = (p.currency || "USD").trim().toUpperCase();
       const amount = paymentToBase(p.amountUsd, p.amount, cur, rates);
       const prev = byDay.get(date) ?? { amount: 0, paymentCount: 0 };
@@ -384,7 +434,10 @@ export class AnalyticsOverviewService {
     return filterStuckOrders(orders, period.to).length;
   }
 
-  private async countLeadsWithoutTouch(scope: AnalyticsScope, period: ResolvedPeriod): Promise<number> {
+  private async countLeadsWithoutTouch(
+    scope: AnalyticsScope,
+    period: ResolvedPeriod,
+  ): Promise<number> {
     const asOf = period.to;
     const cutoffNew = new Date(asOf);
     cutoffNew.setDate(cutoffNew.getDate() - 3);
@@ -396,10 +449,7 @@ export class AnalyticsOverviewService {
     const ownerFilter: Prisma.LeadWhereInput = {};
     if (scope.orderScope.managerId) ownerFilter.ownerId = scope.orderScope.managerId;
     else if (scope.orderScope.allowedOwnerIds && scope.orderScope.allowedOwnerIds.length > 0) {
-      ownerFilter.OR = [
-        { ownerId: { in: scope.orderScope.allowedOwnerIds } },
-        { ownerId: null },
-      ];
+      ownerFilter.OR = [{ ownerId: { in: scope.orderScope.allowedOwnerIds } }, { ownerId: null }];
     }
 
     const [newLeads, ipLeads] = await Promise.all([
@@ -423,4 +473,3 @@ export class AnalyticsOverviewService {
     return newLeads + ipLeads;
   }
 }
-

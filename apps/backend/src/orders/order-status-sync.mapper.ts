@@ -62,6 +62,14 @@ function kyivDaysUntilDue(due: Date, now = new Date()): number {
   return Math.round(dueDt.diff(todayDt, "days").days);
 }
 
+/**
+ * Kyiv calendar days past the due date as of `asOf`. 0 on the due day itself;
+ * overdue starts at 1 (the day after paymentDueDate).
+ */
+export function kyivDaysPastDue(due: Date, asOf = new Date()): number {
+  return -kyivDaysUntilDue(due, asOf);
+}
+
 /** Debt is overdue when the due date's Kyiv calendar day is before today. */
 export function isDebtOverdueByDueDate(
   paymentDueDate: Date | null | undefined,

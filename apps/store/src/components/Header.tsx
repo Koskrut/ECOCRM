@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { getMe } from "@/lib/api";
 import { useCart } from "@/context/CartContext";
 import { useStoreConfig } from "@/context/StoreConfigContext";
@@ -61,6 +62,7 @@ function CloseIcon({ className }: { className?: string }) {
 
 export function Header() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const searchRef = useRef<HTMLInputElement>(null);
   const mobileSearchRef = useRef<HTMLInputElement>(null);
@@ -86,14 +88,21 @@ export function Header() {
   }, [telegram.ready, telegram.isTelegram, telegram.loading, telegram.loggedIn]);
 
   useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
     if (menuOpen) {
       document.body.style.overflow = "hidden";
+      document.documentElement.setAttribute("data-store-menu-open", "1");
       setTimeout(() => mobileSearchRef.current?.focus(), 100);
     } else {
       document.body.style.overflow = "";
+      document.documentElement.removeAttribute("data-store-menu-open");
     }
     return () => {
       document.body.style.overflow = "";
+      document.documentElement.removeAttribute("data-store-menu-open");
     };
   }, [menuOpen]);
 
@@ -128,6 +137,7 @@ export function Header() {
         {/* Mobile menu button — visible only below md */}
         <button
           type="button"
+          data-store-menu-btn
           onClick={() => setMenuOpen(true)}
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-zinc-600 hover:bg-[var(--surface)] hover:text-[var(--primary)] transition md:hidden"
           aria-label="Відкрити меню"
@@ -145,6 +155,7 @@ export function Header() {
         {/* Desktop search — hidden on mobile */}
         <form
           onSubmit={handleSearch}
+          data-store-desktop-search
           className="hidden flex-1 min-w-0 max-w-md md:flex"
         >
           <input
@@ -164,7 +175,7 @@ export function Header() {
           </button>
         </form>
 
-        <div className="ml-auto flex items-center gap-1 md:hidden">
+        <div data-store-mobile-actions className="ml-auto flex items-center gap-1 md:hidden">
           {!authPending && accountLoggedIn ? (
             <Link
               href="/cabinet"
@@ -188,84 +199,89 @@ export function Header() {
         </div>
       </div>
 
-      {/* Mobile menu overlay + drawer */}
-      {menuOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[2px] md:hidden"
-            aria-hidden
-            onClick={() => setMenuOpen(false)}
-          />
-          <div
-            className="fixed inset-y-0 left-0 z-40 w-full max-w-sm overflow-y-auto bg-white shadow-xl md:hidden safe-area-left"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Меню"
-          >
-            <div className="flex min-h-[44px] items-center justify-between border-b border-[var(--border)] px-4 py-3">
-              <span className="font-heading font-semibold text-[var(--primary)]">Меню</span>
-              <button
-                type="button"
+      {/* Mobile menu overlay + drawer. Portaled so Mini App chrome cannot cover it. */}
+      {menuOpen && typeof document !== "undefined"
+        ? createPortal(
+            <>
+              <div
+                data-store-menu-layer
+                className="fixed inset-0 z-[60] bg-black/40 backdrop-blur-[2px] md:hidden"
+                aria-hidden
                 onClick={() => setMenuOpen(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-lg text-zinc-600 hover:bg-[var(--surface)] hover:text-zinc-900 transition"
-                aria-label="Закрити меню"
+              />
+              <div
+                data-store-menu-drawer
+                className="fixed inset-y-0 left-0 z-[70] w-full max-w-sm overflow-y-auto bg-white shadow-xl md:hidden safe-area-left"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Меню"
               >
-                <CloseIcon className="h-6 w-6" />
-              </button>
-            </div>
-            <div className="p-4 pb-8">
-              <form onSubmit={handleMobileSearch} className="mb-6">
-                <div className="flex rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-                  <input
-                    ref={mobileSearchRef}
-                    type="search"
-                    defaultValue={initialSearch}
-                    placeholder="Пошук товара..."
-                    className="min-h-[44px] flex-1 bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-zinc-400"
-                  />
+                <div className="flex min-h-[44px] items-center justify-between border-b border-[var(--border)] px-4 py-3">
+                  <span className="font-heading font-semibold text-[var(--primary)]">Меню</span>
                   <button
-                    type="submit"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center bg-[var(--primary)] text-white"
-                    aria-label="Шукати"
+                    type="button"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex h-11 w-11 items-center justify-center rounded-lg text-zinc-600 hover:bg-[var(--surface)] hover:text-zinc-900 transition"
+                    aria-label="Закрити меню"
                   >
-                    <SearchIcon className="h-5 w-5" />
+                    <CloseIcon className="h-6 w-6" />
                   </button>
                 </div>
-              </form>
-              <nav className="flex flex-col gap-1">
-                {navLinks.map(({ href, label }) => (
-                  <Link
-                    key={href}
-                    href={href}
-                    onClick={() => setMenuOpen(false)}
-                    className="flex min-h-[48px] items-center rounded-lg px-3 text-zinc-700 hover:bg-[var(--surface)] hover:text-[var(--primary)] transition"
-                  >
-                    {label}
-                    {href === "/cart" && (cartCount > 0 || cartSumUah > 0) && (
-                      <span className="ml-2 text-sm text-zinc-500">
-                        ({cartCount}) · {cartSumUah} грн
-                      </span>
+                <div className="p-4 pb-8">
+                  <form onSubmit={handleMobileSearch} className="mb-6">
+                    <div className="flex rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+                      <input
+                        ref={mobileSearchRef}
+                        type="search"
+                        defaultValue={initialSearch}
+                        placeholder="Пошук товара..."
+                        className="min-h-[44px] flex-1 bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-zinc-400"
+                      />
+                      <button
+                        type="submit"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center bg-[var(--primary)] text-white"
+                        aria-label="Шукати"
+                      >
+                        <SearchIcon className="h-5 w-5" />
+                      </button>
+                    </div>
+                  </form>
+                  <nav className="flex flex-col gap-1">
+                    {navLinks.map(({ href, label }) => (
+                      <Link
+                        key={href}
+                        href={href}
+                        onClick={() => setMenuOpen(false)}
+                        className="flex min-h-[48px] items-center rounded-lg px-3 text-zinc-700 hover:bg-[var(--surface)] hover:text-[var(--primary)] transition"
+                      >
+                        {label}
+                        {href === "/cart" && (cartCount > 0 || cartSumUah > 0) && (
+                          <span className="ml-2 text-sm text-zinc-500">
+                            ({cartCount}) · {cartSumUah} грн
+                          </span>
+                        )}
+                      </Link>
+                    ))}
+                    {visibleAccountLinks.map(
+                      ({ href, label, prefetch }) => (
+                        <Link
+                          key={href}
+                          href={href}
+                          prefetch={prefetch ?? true}
+                          onClick={() => setMenuOpen(false)}
+                          className="flex min-h-[48px] items-center rounded-lg px-3 text-zinc-700 hover:bg-[var(--surface)] hover:text-[var(--primary)] transition"
+                        >
+                          {label}
+                        </Link>
+                      ),
                     )}
-                  </Link>
-                ))}
-                {visibleAccountLinks.map(
-                  ({ href, label, prefetch }) => (
-                    <Link
-                      key={href}
-                      href={href}
-                      prefetch={prefetch ?? true}
-                      onClick={() => setMenuOpen(false)}
-                      className="flex min-h-[48px] items-center rounded-lg px-3 text-zinc-700 hover:bg-[var(--surface)] hover:text-[var(--primary)] transition"
-                    >
-                      {label}
-                    </Link>
-                  ),
-                )}
-              </nav>
-            </div>
-          </div>
-        </>
-      )}
+                  </nav>
+                </div>
+              </div>
+            </>,
+            document.body,
+          )
+        : null}
     </header>
   );
 }

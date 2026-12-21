@@ -9,6 +9,7 @@ import {
   buildClientAdvanceOrderWhere,
   buildOperationalDebtOrderWhere,
   buildReceivablesPositiveDebtOrderWhere,
+  buildSnapshotOverdueDebtOrderWhere,
   computeReconcileStatus,
   isReceivablesDeltaStatus,
 } from "../receivables-scope.util";
@@ -51,5 +52,12 @@ assert.equal(debtOnly.includes("creditAmount"), false);
 const advanceWhere = JSON.stringify(buildClientAdvanceOrderWhere(scope));
 assert.ok(advanceWhere.includes("CANCELED"));
 assert.ok(advanceWhere.includes("CONFIRMED"));
+
+const overdueSnapshot = JSON.stringify(
+  buildSnapshotOverdueDebtOrderWhere(scope, new Date("2026-06-10T12:00:00.000Z")),
+);
+assert.ok(overdueSnapshot.includes('"clientId":null'));
+assert.ok(overdueSnapshot.includes("READY_TO_SHIP"));
+assert.equal(overdueSnapshot.includes("AWAITING_STOCK"), false);
 
 console.log("receivables-scope.util.spec: ok");

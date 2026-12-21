@@ -62,6 +62,32 @@ test("computeFinancialStatusFromOrder: deferred debt overdue by Kyiv calendar da
   assert.equal(status, "OVERDUE");
 });
 
+test("computeFinancialStatusFromOrder: the Kyiv due day itself is not OVERDUE", () => {
+  const status = computeFinancialStatusFromOrder({
+    paymentType: "DEFERRED",
+    totalAmount: 1000,
+    paidAmount: 0,
+    debtAmount: 1000,
+    paymentDueDate: new Date("2026-06-10T00:00:00.000Z"),
+    orderStage: "SHIPPED",
+    asOf: new Date("2026-06-10T00:30:00.000Z"),
+  });
+  assert.equal(status, "DUE_SOON");
+});
+
+test("computeFinancialStatusFromOrder: overdue starts at 00:00 Kyiv the next day", () => {
+  const status = computeFinancialStatusFromOrder({
+    paymentType: "DEFERRED",
+    totalAmount: 1000,
+    paidAmount: 0,
+    debtAmount: 1000,
+    paymentDueDate: new Date("2026-06-10T00:00:00.000Z"),
+    orderStage: "SHIPPED",
+    asOf: new Date("2026-06-10T21:00:00.000Z"),
+  });
+  assert.equal(status, "OVERDUE");
+});
+
 test("computeFinancialStatusFromOrder: due within 3 Kyiv days is DUE_SOON", () => {
   const asOf = new Date("2026-06-10T12:00:00.000Z");
   const status = computeFinancialStatusFromOrder({

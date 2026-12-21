@@ -68,9 +68,9 @@ export function TelegramShell({ children }: { children: React.ReactNode }) {
       if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
       const href = anchor.getAttribute("href");
       if (!href || !isTelegramInternalHref(href)) return;
+      // Keep the click bubbling so menu links can close the drawer via onClick.
+      // preventDefault is enough for Next.js Link to skip a second navigation.
       event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
       assignStorePath(href);
     };
     document.addEventListener("click", onClick, true);

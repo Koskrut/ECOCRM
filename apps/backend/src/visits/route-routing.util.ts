@@ -2,6 +2,7 @@ import {
   LOOP_MIN_TRIP_KM,
   LOOP_SNAP_VS_SIMPLIFIED_RATIO,
 } from "../routing/gps-track-snap.util";
+import { haversineDistanceM } from "./visit-gps.verification";
 import type { LatLng } from "./route-geometry";
 
 /**
@@ -153,8 +154,51 @@ export const VISITS_VS_GPS_ABS_DELTA_KM = 20;
 /** Soft review flag when payout km exceeds this (do not zero the amount). */
 export const COMPENSATION_KM_REVIEW_THRESHOLD = 600;
 
+/**
+ * GPS unusable: visit-road payout above this still pays, but lights a lead triangle.
+ */
+export const VISITS_ONLY_REVIEW_KM = 250;
+
+/**
+ * If every filtered GPS sample is farther than this from every day stop
+ * (visit / errand / shift anchor), treat GPS as intra-UA spoof for money.
+ */
+export const GPS_FAR_FROM_DAY_STOPS_KM = 50;
+
 /** Minimum visit-route km before the max-ratio sanity check applies. */
 export const MIN_VISIT_ROUTE_KM_FOR_MAX_SANITY = 2;
+
+/**
+ * Closest approach of a filtered GPS track to any day stop (km).
+ * Null when there are no samples or no stops — spoof rule does not apply.
+ */
+export function minTrackDistanceToStopsKm(
+  samples: Array<{ lat: number; lng: number }>,
+  stops: Array<{ lat: number; lng: number }>,
+): number | null {
+  if (!samples.length || !stops.length) return null;
+  let minM = Infinity;
+  for (const s of samples) {
+    if (!Number.isFinite(s.lat) || !Number.isFinite(s.lng)) continue;
+    for (const stop of stops) {
+      if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) continue;
+      const d = haversineDistanceM(s.lat, s.lng, stop.lat, stop.lng);
+      if (d < minM) minM = d;
+    }
+  }
+  if (!Number.isFinite(minM)) return null;
+  return minM / 1000;
+}
+
+/** True when the track never comes within {@link GPS_FAR_FROM_DAY_STOPS_KM} of any stop. */
+export function gpsFarFromDayStops(
+  samples: Array<{ lat: number; lng: number }>,
+  stops: Array<{ lat: number; lng: number }>,
+  maxKm: number = GPS_FAR_FROM_DAY_STOPS_KM,
+): boolean {
+  const minKm = minTrackDistanceToStopsKm(samples, stops);
+  return minKm != null && minKm > maxKm;
+}
 
 export type TrackCompensationEligibility = {
   eligible: boolean;

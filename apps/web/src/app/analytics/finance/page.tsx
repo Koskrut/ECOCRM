@@ -16,6 +16,8 @@ import {
   useAnalyticsFilters,
 } from "../analytics-ui";
 import { deltaCountLine, deltaMoneyLine, deltaMoneyLineFine } from "../analytics-delta";
+import { formatDate } from "@/lib/crmDatetime";
+import { HelpHint } from "@/components/help/HelpHint";
 import { CollectedPaymentsTrendChart } from "../overview/overview-charts";
 import { DebtAgingBucketsChart, PaymentsBySourceTypeChart } from "./finance-charts";
 
@@ -39,7 +41,8 @@ type FinancePayload = {
   };
   tables: {
     topDebtors: Array<{
-      clientId: string;
+      clientId: string | null;
+      companyId: string | null;
       clientName: string | null;
       debtAmount: number;
       overdueAmount: number;
@@ -48,6 +51,8 @@ type FinancePayload = {
     overdueOrders: Array<{
       id: string;
       orderNumber: string;
+      clientId: string | null;
+      companyId: string | null;
       clientName: string | null;
       debtAmount: number;
       paymentDueDate: string | null;
@@ -95,8 +100,11 @@ export default function AnalyticsFinancePage() {
     const mul = debtorSort.dir === "asc" ? 1 : -1;
     rows.sort((a, b) => {
       const k = debtorSort.key;
-      if (k === "clientName")
-        return mul * (a.clientName ?? a.clientId).localeCompare(b.clientName ?? b.clientId, "uk");
+      if (k === "clientName") {
+        const nameOf = (row: (typeof rows)[number]) =>
+          row.clientName ?? row.clientId ?? row.companyId ?? "";
+        return mul * nameOf(a).localeCompare(nameOf(b), "uk");
+      }
       return mul * (Number(a[k]) - Number(b[k]));
     });
     return rows;
@@ -152,7 +160,10 @@ export default function AnalyticsFinancePage() {
       {filtersBar}
 
       <section className="min-w-0">
-        <h2 className="text-lg font-semibold text-zinc-900">Фінанси — KPI</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg font-semibold text-zinc-900">Фінанси — KPI</h2>
+          <HelpHint routeKey="analytics.finance" />
+        </div>
         <p className="mt-1 text-sm text-zinc-500">
           <strong>Зібрано</strong> — період (завершені, paidAt).{" "}
           <strong>Борг / прострочення</strong> — поточний знімок операційної дебіторки, не когорта
@@ -189,9 +200,7 @@ export default function AnalyticsFinancePage() {
             subtitle={`Зібрано / кількість (${currency})`}
             value={formatMoneyBaseFine(kpi?.avgPayment, currency)}
             deltaLabel={
-              filters.comparePrev
-                ? deltaMoneyLineFine(kpi?.avgPayment ?? 0, cmp?.avgPayment)
-                : null
+              filters.comparePrev ? deltaMoneyLineFine(kpi?.avgPayment ?? 0, cmp?.avgPayment) : null
             }
           />
           <KpiDeltaCard
@@ -221,15 +230,15 @@ export default function AnalyticsFinancePage() {
           <KpiDeltaCard
             variant="risk"
             title="Клієнти з простроченням"
-            subtitle="Унікальні клієнти з поточним простроченням"
+            subtitle="Унікальні клієнти і компанії з поточним простроченням"
             value={formatNumber(kpi?.customersWithOverdueCount)}
             deltaLabel={null}
           />
           <KpiDeltaCard
             variant="risk"
             title="Оплати в очікуванні"
-            subtitle="Очікують на замовленнях, створених у періоді"
-            tooltip="Не сплутувати із зібраними (завершеними) оплатами; очікує підтвердження."
+            subtitle="Поточні очікувані оплати в scope, не за період"
+            tooltip="Платежі зі статусом PENDING на замовленнях цього scope. Обраний період на кількість не впливає."
             value={formatNumber(kpi?.pendingPaymentsCount)}
             deltaLabel={null}
           />
@@ -239,18 +248,21 @@ export default function AnalyticsFinancePage() {
       <section className="min-w-0">
         <h2 className="text-lg font-semibold text-zinc-900">Графіки</h2>
         <p className="mt-1 text-sm text-zinc-500">
-          Збір платежів — за обраний період. Вік боргу рахується від кінця періоду по поточному
-          знімку дебіторки.
+          Збір платежів — за обраний період, день за календарем Київ. Вік боргу — дні прострочення
+          поточного знімку на кінець періоду (або сьогодні, якщо період ще триває).
         </p>
         <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-2">
           <CollectedPaymentsTrendChart
             rows={charts?.collectedPaymentsByDay ?? []}
             currency={currency}
-            subtitle="Поточний період finance. Завершені; paidAt (UTC). Окремо від booked revenue."
+            subtitle="Поточний період finance. Завершені; день paidAt за календарем Київ."
           />
           <DebtAgingBucketsChart rows={charts?.debtAgingBuckets ?? []} currency={currency} />
           <div className="lg:col-span-2">
-            <PaymentsBySourceTypeChart rows={charts?.paymentsBySourceType ?? []} currency={currency} />
+            <PaymentsBySourceTypeChart
+              rows={charts?.paymentsBySourceType ?? []}
+              currency={currency}
+            />
           </div>
         </div>
       </section>
@@ -258,8 +270,8 @@ export default function AnalyticsFinancePage() {
       <section className="min-w-0 rounded-xl border border-amber-200/60 bg-amber-50/20 p-5 shadow-sm">
         <h2 className="text-lg font-semibold text-zinc-900">Операційні сигнали</h2>
         <p className="mt-1 text-sm text-amber-900/85">
-          Борг і прострочення — поточний знімок (див. KPI). Очікуючі оплати — на замовленнях періоду.
-          Детальні черги:{" "}
+          Борг, прострочення і очікувані оплати — поточний знімок (див. KPI). Період змінює лише
+          зібрані оплати. Детальні черги:{" "}
           <Link
             href={`${attentionHref}#finance-overdue`}
             scroll={false}
@@ -282,7 +294,8 @@ export default function AnalyticsFinancePage() {
       <section className="min-w-0 space-y-3">
         <h2 className="text-lg font-semibold text-zinc-900">Топ боржників (за сумою боргу)</h2>
         <p className="text-sm text-zinc-500">
-          Агрегація по клієнту з замовлень з debt і paymentDueDate; snapshot.
+          Поточний знімок: усі клієнти і компанії з боргом, включно з боргом без дати оплати. Сума
+          збігається з «Борг загалом». Період на список не впливає.
         </p>
         <div className="min-w-0 overflow-x-auto">
           <table className="min-w-[640px] w-full border-collapse rounded-xl border border-zinc-200 bg-white text-sm shadow-sm">
@@ -334,20 +347,42 @@ export default function AnalyticsFinancePage() {
                   </td>
                 </tr>
               ) : (
-                sortedDebtors.map((row) => (
-                  <tr key={row.clientId} className="border-t border-zinc-100">
-                    <td className="px-4 py-3 text-zinc-900">{row.clientName ?? row.clientId}</td>
-                    <td className="px-4 py-3 text-right text-zinc-800">
-                      {formatMoneyBase(row.debtAmount, currency)}
-                    </td>
-                    <td className="px-4 py-3 text-right text-zinc-800">
-                      {formatMoneyBase(row.overdueAmount, currency)}
-                    </td>
-                    <td className="px-4 py-3 text-right text-zinc-800">
-                      {formatNumber(row.orderCount)}
-                    </td>
-                  </tr>
-                ))
+                sortedDebtors.map((row) => {
+                  const partyHref = row.clientId
+                    ? `/contacts?contactId=${row.clientId}`
+                    : row.companyId
+                      ? `/companies?companyId=${row.companyId}`
+                      : null;
+                  const label = row.clientName ?? row.clientId ?? row.companyId ?? "—";
+                  return (
+                    <tr
+                      key={row.clientId ?? `company:${row.companyId}`}
+                      className="border-t border-zinc-100"
+                    >
+                      <td className="px-4 py-3 text-zinc-900">
+                        {partyHref ? (
+                          <Link
+                            href={partyHref}
+                            className="font-medium text-indigo-700 underline-offset-2 hover:underline"
+                          >
+                            {label}
+                          </Link>
+                        ) : (
+                          label
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right text-zinc-800">
+                        {formatMoneyBase(row.debtAmount, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-zinc-800">
+                        {formatMoneyBase(row.overdueAmount, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-zinc-800">
+                        {formatNumber(row.orderCount)}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -363,8 +398,40 @@ export default function AnalyticsFinancePage() {
           <SimpleTable
             rows={tables?.overdueOrders ?? []}
             columns={[
-              { key: "orderNumber", title: "Замовлення", render: (row) => row.orderNumber },
-              { key: "clientName", title: "Клієнт", render: (row) => row.clientName ?? "—" },
+              {
+                key: "orderNumber",
+                title: "Замовлення",
+                render: (row) => (
+                  <Link
+                    href={`/orders?orderId=${row.id}`}
+                    className="font-medium text-indigo-700 underline-offset-2 hover:underline"
+                  >
+                    {row.orderNumber}
+                  </Link>
+                ),
+              },
+              {
+                key: "clientName",
+                title: "Клієнт",
+                render: (row) => {
+                  const href = row.clientId
+                    ? `/contacts?contactId=${row.clientId}`
+                    : row.companyId
+                      ? `/companies?companyId=${row.companyId}`
+                      : null;
+                  const label = row.clientName ?? "—";
+                  return href ? (
+                    <Link
+                      href={href}
+                      className="text-indigo-700 underline-offset-2 hover:underline"
+                    >
+                      {label}
+                    </Link>
+                  ) : (
+                    label
+                  );
+                },
+              },
               {
                 key: "debtAmount",
                 title: `Борг (${currency})`,
@@ -373,7 +440,7 @@ export default function AnalyticsFinancePage() {
               {
                 key: "paymentDueDate",
                 title: "Оплата до",
-                render: (row) => row.paymentDueDate ?? "—",
+                render: (row) => formatDate(row.paymentDueDate),
               },
             ]}
           />

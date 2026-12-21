@@ -35,6 +35,7 @@ import {
   assessPlannedOrderEfficiency,
   concatPaths,
   downsamplePathUniform,
+  gpsFarFromDayStops,
   MIN_TRACK_COMPENSATION_KM,
   splitRouteLegs,
   sumLegMetrics,
@@ -2335,6 +2336,21 @@ export class RoutePlansService {
       lastTracked ? { lat: lastTracked.lat, lng: lastTracked.lng } : null,
     );
 
+    const shiftDayAnchors = await this.loadShiftDayAnchors(ownerId, date);
+    const dayStops: LatLng[] = [];
+    for (const w of factVisits.waypoints) {
+      const p = uaFieldLatLngOrNull(w.lat, w.lng);
+      if (p) dayStops.push(p);
+    }
+    for (const e of completedErrands) {
+      const p = uaFieldLatLngOrNull(e.lat, e.lng);
+      if (p) dayStops.push(p);
+    }
+    if (shiftDayAnchors.origin) dayStops.push(shiftDayAnchors.origin);
+    if (shiftDayAnchors.destination) dayStops.push(shiftDayAnchors.destination);
+    const farFromStops = gpsFarFromDayStops(gpsMeta.trackedSamples, dayStops);
+    factGps.quality.gpsFarFromDayStops = farFromStops;
+
     const compensationFactKm = factVisits.distanceKm;
     const plannedAssessment = assessPlannedKm({
       plannedKm: planned.distanceKm,
@@ -2370,6 +2386,7 @@ export class RoutePlansService {
       snapFailureReason,
       lastSampleAt: factGps.quality.lastSampleAt ?? null,
       lastDoneVisitCompletedAt: factGps.quality.lastDoneVisitCompletedAt ?? null,
+      gpsFarFromDayStops: farFromStops,
     });
 
     const gpsWarnings = collectFuelGpsWarnings({

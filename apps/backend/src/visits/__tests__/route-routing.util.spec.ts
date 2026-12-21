@@ -4,7 +4,10 @@ import {
   assessGpsTrackQuality,
   concatPaths,
   downsamplePathUniform,
+  gpsFarFromDayStops,
+  GPS_FAR_FROM_DAY_STOPS_KM,
   MAX_INTERMEDIATES_PER_LEG,
+  minTrackDistanceToStopsKm,
   splitRouteLegs,
   sumLegMetrics,
 } from "../route-routing.util";
@@ -132,5 +135,35 @@ describe("assessGpsTrackQuality", () => {
     assert.equal(ok.lowCoverage, false);
     assert.equal(ok.partialCoverage, false);
     assert.equal(ok.degradedReason, null);
+  });
+});
+
+describe("gpsFarFromDayStops", () => {
+  const odesaVisit = { lat: 46.48, lng: 30.73 };
+  const odesaTrack = [
+    { lat: 46.482, lng: 30.732 },
+    { lat: 46.47, lng: 30.74 },
+  ];
+  const lvivTrack = [
+    { lat: 49.84, lng: 24.03 },
+    { lat: 49.85, lng: 24.02 },
+  ];
+
+  it("null / false when there are no stops or no samples", () => {
+    assert.equal(minTrackDistanceToStopsKm(odesaTrack, []), null);
+    assert.equal(gpsFarFromDayStops(odesaTrack, []), false);
+    assert.equal(gpsFarFromDayStops([], [odesaVisit]), false);
+  });
+
+  it("false when the track approaches the visit", () => {
+    const minKm = minTrackDistanceToStopsKm(odesaTrack, [odesaVisit]);
+    assert.ok(minKm != null && minKm < 1);
+    assert.equal(gpsFarFromDayStops(odesaTrack, [odesaVisit]), false);
+  });
+
+  it("true when the track stays in Lviv while the stop is in Odesa", () => {
+    const minKm = minTrackDistanceToStopsKm(lvivTrack, [odesaVisit]);
+    assert.ok(minKm != null && minKm > GPS_FAR_FROM_DAY_STOPS_KM);
+    assert.equal(gpsFarFromDayStops(lvivTrack, [odesaVisit]), true);
   });
 });

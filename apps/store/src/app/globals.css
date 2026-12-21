@@ -180,3 +180,22 @@ html[data-tg-miniapp="1"] [data-site-nav] {
 html[data-tg-miniapp="1"] header .tg-hide-on-miniapp {
   display: none !important;
 }
+
+/* Mini App hides the desktop nav, so keep the compact menu on laptop widths too. */
+html[data-tg-miniapp="1"] [data-store-menu-btn],
+html[data-tg-miniapp="1"] [data-store-mobile-actions] {
+  display: flex !important;
+}
+
+html[data-tg-miniapp="1"] [data-store-desktop-search] {
+  display: none !important;
+}
+
+html[data-tg-miniapp="1"] [data-store-menu-layer],
+html[data-tg-miniapp="1"] [data-store-menu-drawer] {
+  display: block !important;
+}
+
+html[data-store-menu-open="1"] .tg-miniapp-bar {
+  display: none !important;
+}

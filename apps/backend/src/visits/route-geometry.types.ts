@@ -39,6 +39,8 @@ export type RouteGeometryQuality = {
   snappedVisitCount?: number;
   /** Waypoints that kept raw coords because /nearest failed. */
   unsnappedVisitCount?: number;
+  /** Filtered track never closer than 50 km to any UA day stop. */
+  gpsFarFromDayStops?: boolean;
 };
 
 export type RouteGeometryWaypoint = LatLng & {

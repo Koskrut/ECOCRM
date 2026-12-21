@@ -41,7 +41,7 @@ function carDay(partial: Partial<CompensationPayoutInput>): CompensationPayoutIn
   };
 }
 
-describe("selectCompensationPayout visits_floor_gps_capped_v4", () => {
+describe("selectCompensationPayout visits_floor_gps_capped_v4_1", () => {
   it("GPS below visits → visits floor (04.12 shape)", () => {
     const r = selectCompensationPayout(
       carDay({ visitRouteKm: 17.9, snappedTrackDistanceKm: 16.7 }),
@@ -106,7 +106,53 @@ describe("selectCompensationPayout visits_floor_gps_capped_v4", () => {
     assert.equal(r.kind, "fact_visits");
     assert.equal(r.compensationKm, 650);
     assert.ok(r.warnings.includes("compensation_km_review_required"));
+    assert.ok(r.warnings.includes("visits_only_route_review_required"));
     assert.equal(fuelWarningLightsTriangle("compensation_km_review_required"), true);
+  });
+
+  it("visits-only 1026 without GPS keeps km and lights review", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        visitRouteKm: 1026.3,
+        snappedTrackDistanceKm: null,
+        hasTrackingEnabledShift: false,
+        filteredSampleCount: 0,
+      }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 1026.3);
+    assert.ok(r.warnings.includes("visits_only_route_review_required"));
+    assert.equal(fuelWarningLightsTriangle("visits_only_route_review_required"), true);
+  });
+
+  it("visits-only 40 km without GPS has no visits-only review warning", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        visitRouteKm: 40,
+        snappedTrackDistanceKm: null,
+        hasTrackingEnabledShift: false,
+        filteredSampleCount: 0,
+      }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 40);
+    assert.equal(r.warnings.includes("visits_only_route_review_required"), false);
+  });
+
+  it("GPS far from day stops → visits floor + triangle", () => {
+    const r = selectCompensationPayout(
+      carDay({
+        visitRouteKm: 12,
+        snappedTrackDistanceKm: 18,
+        gpsFarFromDayStops: true,
+      }),
+    );
+    assert.equal(r.kind, "fact_visits");
+    assert.equal(r.compensationKm, 12);
+    assert.equal(r.gpsUsable, false);
+    assert.equal(r.gpsExcludedReason, "gps_far_from_day_stops");
+    assert.ok(r.warnings.includes("gps_far_from_day_stops"));
+    assert.equal(fuelWarningLightsTriangle("gps_far_from_day_stops"), true);
   });
 
   it("track_too_short → visits floor with hole suffix", () => {

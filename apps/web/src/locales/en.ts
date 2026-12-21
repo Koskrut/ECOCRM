@@ -4001,6 +4001,10 @@ export const en = {
       compensation_km_review_required: "Payout > 600 km — lead review required",
       visits_route_implausibly_long_vs_gps:
         "Visit route inflated vs GPS (likely GNSS spoof) — paid by GPS",
+      visits_only_route_review_required:
+        "Visit road > 250 km without a whole GPS track — lead review",
+      gps_far_from_day_stops:
+        "GPS far from the day's stops (likely spoof) — paid by visits",
       gps_capped_over_visits: "GPS capped relative to the visit road",
       plan_without_completed_visits: "Plan exists but no completed visits — not paid",
       non_vehicle_day: "Non-vehicle day (walk / transit) — fuel not paid",

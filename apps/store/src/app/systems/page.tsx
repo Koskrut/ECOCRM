@@ -47,30 +47,28 @@ export default async function SystemsIndexPage({ searchParams }: PageProps) {
     : null;
   const totalPages = catalog ? Math.max(1, Math.ceil(catalog.total / PAGE_SIZE)) : 1;
 
+  const systemsGrid = (
+    <ul className={`${search ? "mt-4" : "mt-8"} grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4`}>
+      {CATALOG_SYSTEMS.map((system) => (
+        <li key={system.id}>
+          <Link
+            href={`/systems/${system.slug}`}
+            className="flex min-h-[72px] items-center rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-sm font-medium text-zinc-800 hover:border-[var(--primary)] hover:text-[var(--primary)]"
+          >
+            {system.name}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
       <h1 className="font-heading text-3xl font-bold text-zinc-900 sm:text-4xl">
         {search ? "Результати пошуку" : "Каталог систем SUPREX"}
       </h1>
-      <p className="mt-4 max-w-3xl text-zinc-700">
-        SUPREX — виробник стоматологічних компонентів сумісності: титанові платформи, абатменти та
-        інші компоненти. Доставка Новою Поштою по Україні. Оплата карткою після оформлення замовлення.
-        Консультація з підбору сумісності — на сторінці контактів.
-      </p>
-      <ul className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-        {CATALOG_SYSTEMS.map((system) => (
-          <li key={system.id}>
-            <Link
-              href={`/systems/${system.slug}`}
-              className="flex min-h-[72px] items-center rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-sm font-medium text-zinc-800 hover:border-[var(--primary)] hover:text-[var(--primary)]"
-            >
-              {system.name}
-            </Link>
-          </li>
-        ))}
-      </ul>
       {search ? (
-        <section className="mt-10">
+        <section className="mt-6">
           <h2 className="font-heading text-xl font-semibold text-zinc-900">
             Знайдено: {catalog?.total ?? 0}
           </h2>
@@ -116,7 +114,17 @@ export default async function SystemsIndexPage({ searchParams }: PageProps) {
             <p className="mt-4 text-zinc-600">За запитом «{search}» нічого не знайдено.</p>
           )}
         </section>
+      ) : (
+        <p className="mt-4 max-w-3xl text-zinc-700">
+          SUPREX — виробник стоматологічних компонентів сумісності: титанові платформи, абатменти та
+          інші компоненти. Доставка Новою Поштою по Україні. Оплата карткою після оформлення замовлення.
+          Консультація з підбору сумісності — на сторінці контактів.
+        </p>
+      )}
+      {search ? (
+        <h2 className="mt-10 font-heading text-lg font-semibold text-zinc-900">Системи</h2>
       ) : null}
+      {systemsGrid}
       <p className="mt-8">
         <Link href="/contacts#lead-compatibility" className="text-[var(--primary)] hover:underline">
           Консультація з підбору сумісності

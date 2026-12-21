@@ -4019,6 +4019,10 @@ export const uk = {
       compensation_km_review_required: "Виплата > 600 км — потрібна перевірка ліда",
       visits_route_implausibly_long_vs_gps:
         "Маршрут по візитах завищений vs GPS (ймовірно підміна GNSS) — оплата по GPS",
+      visits_only_route_review_required:
+        "Маршрут по візитах > 250 км без цілого GPS — перевірка ліда",
+      gps_far_from_day_stops:
+        "GPS далеко від зупинок дня (ймовірна підміна) — оплата по візитах",
       gps_capped_over_visits: "GPS обмежено відносно дороги візитів",
       plan_without_completed_visits: "План є, але немає закритих візитів — не нараховуємо",
       non_vehicle_day: "День без авто (пішки / ОТ) — паливо не нараховується",

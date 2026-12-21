@@ -6,14 +6,18 @@ import {
   AnalyticsFiltersBar,
   AnalyticsOverviewSkeleton,
   SimpleTable,
+  formatMoneyBase,
   useAnalyticsFetch,
   useAnalyticsFilters,
 } from "../analytics-ui";
+import Link from "next/link";
+import { formatDate } from "@/lib/crmDatetime";
 import { strings } from "@/locales";
 
 const at = strings.analytics.tasks;
 
 type AttentionResponse = {
+  currency?: string;
   crm: {
     overdueTasks: Array<{
       id: string;
@@ -38,6 +42,8 @@ type AttentionResponse = {
     overdueOrders: Array<{
       id: string;
       orderNumber: string;
+      clientId: string | null;
+      companyId: string | null;
       clientName: string | null;
       debtAmount: number;
       paymentDueDate: string | null;
@@ -53,6 +59,7 @@ export default function AnalyticsAttentionPage() {
     filters.querySuffix,
     refreshKey,
   );
+  const currency = data?.currency === "EUR" ? "EUR" : "USD";
 
   const filtersBar = (
     <AnalyticsFiltersBar
@@ -95,9 +102,10 @@ export default function AnalyticsAttentionPage() {
       <div className="rounded-xl border border-amber-200/70 bg-amber-50/30 p-4 text-sm text-amber-950/90">
         <p className="font-medium text-zinc-900">Період з панелі фільтрів</p>
         <p className="mt-1 text-zinc-700">
-          Усі списки враховують діапазон дат і менеджера так само, як KPI на Overview. Прапорець
-          «Порівняти з попереднім періодом» лише залишає узгоджений URL між вкладками; для Attention
-          порівняння не показуємо.
+          Задачі, завислі угоди і ліди враховують діапазон дат і менеджера. Прострочені оплати —
+          поточний знімок дебіторки, період на цей список не впливає. Прапорець «Порівняти з
+          попереднім періодом» лише залишає узгоджений URL між вкладками; для Attention порівняння
+          не показуємо.
         </p>
       </div>
 
@@ -113,13 +121,16 @@ export default function AnalyticsAttentionPage() {
               key: "title",
               title: "Задача",
               render: (row) => (
-                <a href={`/tasks?taskId=${row.id}`} className="font-medium text-zinc-900 underline hover:text-zinc-700">
+                <a
+                  href={`/tasks?taskId=${row.id}`}
+                  className="font-medium text-zinc-900 underline hover:text-zinc-700"
+                >
                   {row.title}
                 </a>
               ),
             },
             { key: "assigneeName", title: "Виконавець", render: (row) => row.assigneeName ?? "—" },
-            { key: "dueAt", title: "Дедлайн", render: (row) => row.dueAt ?? "—" },
+            { key: "dueAt", title: "Дедлайн", render: (row) => formatDate(row.dueAt) },
           ]}
         />
       </section>
@@ -154,17 +165,52 @@ export default function AnalyticsAttentionPage() {
       <section id="finance-overdue" className="scroll-mt-24 space-y-2">
         <h2 className="text-base font-semibold text-zinc-900">Прострочені оплати (замовлення)</h2>
         <p className="text-xs text-zinc-500">
-          Борг &gt; 0 і paymentDueDate у минулому (календар Kyiv).
+          Поточний знімок: борг &gt; 0, дата оплати раніше сьогоднішнього дня (календар Київ).
+          Період на цей список не впливає. Суми в {currency}.
         </p>
         <SimpleTable
           rows={data?.finance.overdueOrders ?? []}
           columns={[
-            { key: "orderNumber", title: "Замовлення", render: (row) => row.orderNumber },
-            { key: "clientName", title: "Клієнт", render: (row) => row.clientName ?? "—" },
+            {
+              key: "orderNumber",
+              title: "Замовлення",
+              render: (row) => (
+                <Link
+                  href={`/orders?orderId=${row.id}`}
+                  className="font-medium text-indigo-700 underline-offset-2 hover:underline"
+                >
+                  {row.orderNumber}
+                </Link>
+              ),
+            },
+            {
+              key: "clientName",
+              title: "Клієнт",
+              render: (row) => {
+                const href = row.clientId
+                  ? `/contacts?contactId=${row.clientId}`
+                  : row.companyId
+                    ? `/companies?companyId=${row.companyId}`
+                    : null;
+                const label = row.clientName ?? "—";
+                return href ? (
+                  <Link href={href} className="text-indigo-700 underline-offset-2 hover:underline">
+                    {label}
+                  </Link>
+                ) : (
+                  label
+                );
+              },
+            },
+            {
+              key: "debtAmount",
+              title: `Борг (${currency})`,
+              render: (row) => formatMoneyBase(row.debtAmount, currency),
+            },
             {
               key: "paymentDueDate",
               title: "Оплата до",
-              render: (row) => row.paymentDueDate ?? "—",
+              render: (row) => formatDate(row.paymentDueDate),
             },
           ]}
         />

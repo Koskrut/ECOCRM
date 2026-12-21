@@ -136,6 +136,17 @@ export function buildReceivablesDebtOrderWhere(scope: AnalyticsScope): Prisma.Or
   return buildReceivablesDebtOrderBase(scope);
 }
 
+/** Operational debt on a company that has no contact. Contact wallets do not apply. */
+export function buildCompanyOnlyDebtOrderWhere(scope: AnalyticsScope): Prisma.OrderWhereInput {
+  const extra: Prisma.OrderWhereInput = {
+    OR: [{ debtAmount: { gt: 0 } }, { creditAmount: { gt: 0 } }],
+    clientId: null,
+    companyId: { not: null },
+  };
+  applyOrderOwnerScope(extra, scope);
+  return buildOperationalDebtOrderWhere(extra);
+}
+
 /** Operational orders that still have debt. Credit-only orders are excluded. */
 export function buildReceivablesPositiveDebtOrderWhere(scope: AnalyticsScope): Prisma.OrderWhereInput {
   const extra: Prisma.OrderWhereInput = {
@@ -199,9 +210,27 @@ export function isReceivablesDeltaStatus(status: ReceivablesReconcileStatus): bo
   return status !== "ALIGNED";
 }
 
-export function buildOverdueDebtOrderWhere(scope: AnalyticsScope): Prisma.OrderWhereInput {
+export function buildOverdueDebtOrderWhere(
+  scope: AnalyticsScope,
+  now = new Date(),
+): Prisma.OrderWhereInput {
   return {
-    AND: [buildReceivablesDebtOrderWhere(scope), financialOverdueWhere()],
+    AND: [buildReceivablesDebtOrderWhere(scope), financialOverdueWhere(now)],
+  };
+}
+
+/** Contact debt and company-only debt that is overdue as of `now`. */
+export function buildSnapshotOverdueDebtOrderWhere(
+  scope: AnalyticsScope,
+  now = new Date(),
+): Prisma.OrderWhereInput {
+  return {
+    OR: [
+      { AND: [buildOverdueDebtOrderWhere(scope, now), { debtAmount: { gt: 0 } }] },
+      {
+        AND: [buildCompanyOnlyDebtOrderWhere(scope), financialOverdueWhere(now)],
+      },
+    ],
   };
 }
 

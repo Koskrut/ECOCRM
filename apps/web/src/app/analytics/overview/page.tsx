@@ -224,7 +224,10 @@ export default function AnalyticsOverviewPage() {
         </p>
         <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-2">
           <BookedRevenueTrendChart rows={charts?.bookedRevenueByDay ?? []} currency={currency} />
-          <CollectedPaymentsTrendChart rows={charts?.collectedPaymentsByDay ?? []} currency={currency} />
+          <CollectedPaymentsTrendChart
+            rows={charts?.collectedPaymentsByDay ?? []}
+            currency={currency}
+          />
         </div>
         <div className="mt-4">
           <OrdersByStageBarChart rows={charts?.ordersByStage ?? []} />
@@ -234,15 +237,15 @@ export default function AnalyticsOverviewPage() {
       <section className="min-w-0 rounded-xl border border-amber-200/60 bg-amber-50/20 p-5 shadow-sm">
         <h2 className="text-lg font-semibold text-zinc-900">Потребує уваги</h2>
         <p className="mt-1 text-sm text-amber-900/80">
-          Лічильники та посилання на Attention узгоджені з обраним діапазоном дат (ті самі правила
-          фільтрації, що й на{" "}
+          Задачі, завислі угоди і ліди узгоджені з обраним діапазоном дат. Прострочені оплати —
+          поточний знімок дебіторки. Ті самі правила, що й на{" "}
           <Link
             href={attentionHref}
             className="font-medium text-indigo-800 underline-offset-2 hover:underline"
           >
             /analytics/attention
           </Link>
-          ).
+          .
         </p>
         <div className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <AttentionTile

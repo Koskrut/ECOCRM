@@ -89,7 +89,7 @@ async function main() {
     });
 
     console.log(
-      `[bulk-recalculate-fuel] mode=${args.apply ? "APPLY" : "DRY-RUN"} policy=visits_floor_gps_capped_v4 reports=${reports.length}`,
+      `[bulk-recalculate-fuel] mode=${args.apply ? "APPLY" : "DRY-RUN"} policy=visits_floor_gps_capped_v4_1 reports=${reports.length}`,
     );
 
     let done = 0;

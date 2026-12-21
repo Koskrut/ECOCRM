@@ -8,24 +8,24 @@ import {
   MIN_VISIT_ROUTE_KM_FOR_SANITY,
   TRACK_END_GRACE_MIN,
   TRACK_VS_VISITS_MAX_RATIO,
+  VISITS_ONLY_REVIEW_KM,
   VISITS_VS_GPS_ABS_DELTA_KM,
   VISITS_VS_GPS_MAX_RATIO,
   type TrackCompensationInput,
 } from "../visits/route-routing.util";
 
 /** Snapshot marker so getOrCreateDay migrates DRAFT/REJECTED onto the current payout. */
-export const FUEL_PAYOUT_POLICY = "visits_floor_gps_capped_v4";
+export const FUEL_PAYOUT_POLICY = "visits_floor_gps_capped_v4_1";
 /**
- * Visits floor + GPS over visits capped at max(visits×1.35, visits+15km);
- * distrust visits when ≫ GPS (REB/Lima inflated OSRM).
+ * v4.1: visits-only review above 250 km; GPS far from day stops excluded for money.
  * Bump so DRAFT/REJECTED remigrate via getOrCreateDay. Frozen rows stay.
  */
-export const FUEL_PAYOUT_POLICY_VERSION = "visits_floor_gps_capped_v4";
+export const FUEL_PAYOUT_POLICY_VERSION = "visits_floor_gps_capped_v4_1";
 
 /** Max GPS payout relative to the visits road (same number as TRACK_VS_VISITS_MAX_RATIO). */
 export const FUEL_GPS_OVER_VISITS_CAP_RATIO = TRACK_VS_VISITS_MAX_RATIO;
 
-export { ABS_GPS_OVER_VISITS_ALLOWANCE_KM, VISITS_VS_GPS_MAX_RATIO };
+export { ABS_GPS_OVER_VISITS_ALLOWANCE_KM, VISITS_ONLY_REVIEW_KM, VISITS_VS_GPS_MAX_RATIO };
 
 /** Visit road of at least 2 km: a whole track is not shorter than half of it (audit hole). */
 const TRACK_VS_VISITS_MIN_RATIO = 0.5;
@@ -39,6 +39,7 @@ export const GPS_TRASH_HOLE_REASONS = [
   "no_tracking_shift",
   "insufficient_gps_samples",
   "track_too_short",
+  "gps_far_from_day_stops",
 ] as const;
 
 const GPS_TRASH_HOLE_SET = new Set<string>(GPS_TRASH_HOLE_REASONS);
@@ -91,6 +92,8 @@ export type CompensationPayoutInput = {
   snapFailureReason?: string | null;
   lastSampleAt?: Date | string | null;
   lastDoneVisitCompletedAt?: Date | string | null;
+  /** Filtered track never closer than 50 km to any UA day stop. */
+  gpsFarFromDayStops?: boolean;
 };
 
 /** GPS quality notes. They explain a holey track and do not by themselves mark the table row. */
@@ -193,6 +196,7 @@ function timeMs(value: Date | string | null | undefined): number | null {
  * Soft holes still returned for warnings; v4 money uses {@link assessGpsUsable} instead.
  */
 export function wholeTrackHoleReason(input: CompensationPayoutInput): string | null {
+  if (input.gpsFarFromDayStops) return "gps_far_from_day_stops";
   if (input.snapFailureReason === "gps_snap_loop_collapse") return "gps_snap_loop_collapse";
   if (!input.hasTrackingEnabledShift) return "no_tracking_shift";
   if ((input.filteredSampleCount ?? 0) < MIN_TRACK_COMPENSATION_SAMPLES) {
@@ -234,6 +238,9 @@ export function assessGpsUsable(input: CompensationPayoutInput): {
 } {
   const hole = wholeTrackHoleReason(input);
 
+  if (input.gpsFarFromDayStops) {
+    return { usable: false, excludedReason: "gps_far_from_day_stops", hole };
+  }
   if (input.snapFailureReason === "gps_snap_loop_collapse") {
     return { usable: false, excludedReason: "gps_snap_loop_collapse", hole };
   }
@@ -254,12 +261,13 @@ export function assessGpsUsable(input: CompensationPayoutInput): {
 }
 
 /**
- * Money (v4):
+ * Money (v4.1):
  * - WALK_TRANSIT → none
+ * - GPS far from all day stops → unusable (visits floor if visits exist)
  * - visits usable && gps usable:
  *     - visits ≫ gps (×3 and +20km) → pay gps, warn visits_route_implausibly_long_vs_gps
  *     - else max(visits, min(gps, max(visits×1.35, visits+15)))
- * - visits usable && !gps → visits
+ * - visits usable && !gps → visits; visits > 250 → visits_only_route_review_required
  * - !visits && whole track → gps
  * - else → null + compensation_review_required
  * plannedKm is never compensationKm.
@@ -353,11 +361,15 @@ export function selectCompensationPayout(input: CompensationPayoutInput): Compen
 
   if (visitsKm != null && !gps.usable) {
     const reason = gps.excludedReason ?? gps.hole ?? "no_tracking_shift";
+    const warnings = [reason];
+    if (visitsKm > VISITS_ONLY_REVIEW_KM) {
+      warnings.push("visits_only_route_review_required");
+    }
     return finish({
       kind: "fact_visits",
       compensationKm: roundCompensationKm(visitsKm),
       payoutReason: `fact_visits_floor:${reason}`,
-      warnings: [reason],
+      warnings,
       ineligibleReason: reason,
       ...baseMeta,
     });

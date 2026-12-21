@@ -120,6 +120,7 @@ export class FieldFuelService {
     snapFailureReason?: string | null;
     lastSampleAt?: Date | string | null;
     lastDoneVisitCompletedAt?: Date | string | null;
+    gpsFarFromDayStops?: boolean;
   }): {
     plannedAssessment: ReturnType<typeof assessPlannedKm>;
     payout: CompensationPayoutResult;
@@ -144,6 +145,7 @@ export class FieldFuelService {
       snapFailureReason: opts.snapFailureReason,
       lastSampleAt: opts.lastSampleAt,
       lastDoneVisitCompletedAt: opts.lastDoneVisitCompletedAt,
+      gpsFarFromDayStops: opts.gpsFarFromDayStops,
     });
     return { plannedAssessment, payout };
   }
@@ -397,6 +399,7 @@ export class FieldFuelService {
       snapFailureReason,
       lastSampleAt: geometryBundle.factGps.quality.lastSampleAt ?? null,
       lastDoneVisitCompletedAt: geometryBundle.factGps.quality.lastDoneVisitCompletedAt ?? null,
+      gpsFarFromDayStops: geometryBundle.factGps.quality.gpsFarFromDayStops === true,
     });
     const compensationFactKind = payout.kind;
     const compensationKm = payout.compensationKm;
@@ -739,6 +742,7 @@ export class FieldFuelService {
       snapFailureReason: geometryBundle.factGps.quality.snapFailureReason ?? null,
       lastSampleAt: geometryBundle.factGps.quality.lastSampleAt ?? null,
       lastDoneVisitCompletedAt: geometryBundle.factGps.quality.lastDoneVisitCompletedAt ?? null,
+      gpsFarFromDayStops: geometryBundle.factGps.quality.gpsFarFromDayStops === true,
     });
     const liveKind = livePayout.kind;
     const liveKm = livePayout.compensationKm;

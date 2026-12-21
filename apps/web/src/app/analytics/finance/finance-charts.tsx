@@ -26,11 +26,13 @@ function ChartCard({
   subtitle,
   children,
   empty,
+  emptyLabel = "Немає даних за обраний період",
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
   empty?: boolean;
+  emptyLabel?: string;
 }) {
   return (
     <div className="flex min-w-0 flex-col rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
@@ -41,7 +43,7 @@ function ChartCard({
       <div className="mt-3 min-h-[240px] w-full min-w-0 flex-1 overflow-x-auto">
         {empty ? (
           <div className="flex h-[240px] min-w-[280px] items-center justify-center rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 text-sm text-zinc-500">
-            Немає даних за обраний період
+            {emptyLabel}
           </div>
         ) : (
           children
@@ -51,7 +53,7 @@ function ChartCard({
   );
 }
 
-const BUCKET_ORDER = ["0-7", "8-14", "15-30", "31-60", "60+"];
+const BUCKET_ORDER = ["1-7", "8-14", "15-30", "31-60", "61+"];
 
 export function DebtAgingBucketsChart({
   rows,
@@ -70,8 +72,9 @@ export function DebtAgingBucketsChart({
   return (
     <ChartCard
       title="Борг за віком прострочення"
-      subtitle={`Операційний знімок: сума боргу замовлень з paymentDueDate у минулому, ${code}. Дні — від дати «оплата до» до сьогодні.`}
+      subtitle={`Поточний знімок на кінець періоду (не пізніше сьогодні), ${code}. Прострочення — з наступного дня після «оплата до», календар Київ.`}
       empty={empty}
+      emptyLabel="Немає простроченого боргу"
     >
       <ResponsiveContainer width="100%" height={260} minWidth={320}>
         <BarChart data={data} layout="vertical" margin={{ top: 8, right: 16, left: 4, bottom: 8 }}>
@@ -84,14 +87,26 @@ export function DebtAgingBucketsChart({
             tick={{ fontSize: 10, fill: CHART_MUTED }}
           />
           <Tooltip
-            formatter={(value: number, name: string) => [
-              name === "amount" ? `${Math.round(value).toLocaleString("en-US")} ${sym}` : value,
-              name === "amount" ? `Сума (${code})` : "Замовлень",
-            ]}
-            contentStyle={tooltipBox}
+            content={({ active, payload }) => {
+              if (!active || !payload?.length) return null;
+              const row = payload[0]?.payload as {
+                label: string;
+                amount: number;
+                ordersCount: number;
+              };
+              return (
+                <div style={tooltipBox} className="bg-white px-2 py-1.5">
+                  <div className="text-zinc-500">{row.label} дн.</div>
+                  <div>
+                    Сума ({code}): {Math.round(row.amount).toLocaleString("en-US")} {sym}
+                  </div>
+                  <div>Замовлень: {row.ordersCount}</div>
+                </div>
+              );
+            }}
           />
           <Legend wrapperStyle={{ fontSize: "11px" }} />
-          <Bar dataKey="amount" fill={DEBT_FILL} name="amount" radius={[0, 4, 4, 0]} />
+          <Bar dataKey="amount" fill={DEBT_FILL} name={`Сума (${code})`} radius={[0, 4, 4, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </ChartCard>
